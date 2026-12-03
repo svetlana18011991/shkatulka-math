@@ -79,6 +79,21 @@
       "format": "RAR",
       "publishDate": "2026-11-24",
       "pageUrl": ""
+    },
+    {
+      "id": "oge-v1",
+      "title": "Вариант 1",
+      "category": "varianty",
+      "section": "",
+      "variantNumber": 1,
+      "level": "",
+      "taskNumbers": [],
+      "description": "ОГЭ вариант 1. Задания 1-5 деревня с конюшней",
+      "composition": [],
+      "downloadFile": "downloads/1 вариант.rar",
+      "format": "ZIP",
+      "publishDate": "",
+      "pageUrl": ""
     }
   ]
 }
