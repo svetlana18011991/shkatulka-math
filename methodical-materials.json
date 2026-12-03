@@ -94,6 +94,21 @@
       "format": "ZIP",
       "publishDate": "",
       "pageUrl": ""
+    },
+    {
+      "id": "oge-v2",
+      "title": "Вариант 2",
+      "category": "varianty",
+      "section": "",
+      "variantNumber": 2,
+      "level": "",
+      "taskNumbers": [],
+      "description": "Вариант 2. Задания 1-5 по теме листы",
+      "composition": [],
+      "downloadFile": "downloads/2 вариант.rar",
+      "format": "RAR",
+      "publishDate": "",
+      "pageUrl": ""
     }
   ]
 }
