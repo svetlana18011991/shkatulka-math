@@ -70,7 +70,7 @@
     if(comp.length){root.appendChild(el('h2','kopilka-detail-subheading','В архиве'));var ul=el('ul','kopilka-composition');comp.forEach(function(t){ul.appendChild(el('li',null,typeof t==='string'?t:(t&&t.entry)||''));});root.appendChild(ul);}
     var actions=el('div','kopilka-detail-actions'),file=safeLink(m.downloadFile);
     if(file){var dl=el('a','btn btn-primary','Скачать архив бесплатно');dl.href=file;dl.download='';actions.appendChild(dl);}
-    var back=el('a','btn btn-outline','К списку материалов');back.href=m.category==='varianty'?'kopilka.html#varianty':m.category==='pyatiminutki-ege'?'pyatiminutki-ege.html':m.category==='varianty-ege'?'varianty-ege.html':'pyatiminutki-oge.html'+(taskNumbersFor(m).length?'?tasks='+taskNumbersFor(m).join(','):'');actions.appendChild(back);root.appendChild(actions);
+    var back=el('a','btn btn-outline','К списку материалов');back.href=m.category==='varianty'?'varianty-oge.html':m.category==='pyatiminutki-ege'?'pyatiminutki-ege.html':m.category==='varianty-ege'?'varianty-ege.html':'pyatiminutki-oge.html'+(taskNumbersFor(m).length?'?tasks='+taskNumbersFor(m).join(','):'');actions.appendChild(back);root.appendChild(actions);
     document.title=(m.title||'Материал')+' — Методическая копилка | Шкатулка';var desc=document.querySelector('meta[name="description"]');if(desc)desc.content=m.description||'';
     var canonical=document.querySelector('link[rel="canonical"]');if(canonical)canonical.href='https://shkatulka.sistema-math.ru/material.html?id='+encodeURIComponent(m.id);
   }
