@@ -124,6 +124,21 @@
       "format": "RAR",
       "publishDate": "2026-12-04",
       "pageUrl": ""
+    },
+    {
+      "id": "oge-v4",
+      "title": "Вариант 4",
+      "category": "varianty",
+      "section": "",
+      "variantNumber": 4,
+      "level": "",
+      "taskNumbers": [],
+      "description": "Вариант 4. Задания 1-5 печи.",
+      "composition": [],
+      "downloadFile": "downloads/4 вариант.rar",
+      "format": "RAR",
+      "publishDate": "2026-12-11",
+      "pageUrl": ""
     }
   ]
 }
