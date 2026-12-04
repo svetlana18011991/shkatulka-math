@@ -109,6 +109,21 @@
       "format": "RAR",
       "publishDate": "",
       "pageUrl": ""
+    },
+    {
+      "id": "Oge-v3",
+      "title": "Вариант 3",
+      "category": "varianty",
+      "section": "",
+      "variantNumber": 3,
+      "level": "profile",
+      "taskNumbers": [],
+      "description": "Вариант 3. Задания 1-5 план квартиры",
+      "composition": [],
+      "downloadFile": "downloads/3 вариант.rar",
+      "format": "RAR",
+      "publishDate": "2026-12-04",
+      "pageUrl": ""
     }
   ]
 }
