@@ -133,7 +133,13 @@
     bindChoiceButtons('[data-ege-variant-level]',function(b){level=b.dataset.egeVariantLevel;render();});render();
   }
   fetch('methodical-materials.json',{cache:'no-cache'}).then(function(r){if(!r.ok)throw new Error('Materials unavailable');return r.json();}).then(function(payload){
-    var items=Array.isArray(payload.items)?payload.items:[];
+    // The CMS stores publication dates as YYYY-MM-DD. Use the site's calendar day.
+    var today = new Intl.DateTimeFormat('sv-SE', {
+      timeZone: 'Asia/Irkutsk', year: 'numeric', month: '2-digit', day: '2-digit'
+    }).format(new Date());
+    var items = (Array.isArray(payload.items) ? payload.items : []).filter(function (material) {
+      return material && (!material.publishDate || material.publishDate <= today);
+    });
     renderFullVariants(items);renderDetail(items);fiveMinutes(items,'oge');fiveMinutes(items,'ege');egeVariants(items);
   }).catch(function(err){console.warn('Методическая копилка: '+err.message);});
 })();
