@@ -942,8 +942,18 @@ function initFreeHeroButton() {
 }
 
 function initCookieNotice() {
-  const storageKey = 'shkatulkaCookieAccepted';
-  try { if (localStorage.getItem(storageKey) === '1') return; } catch (e) {}
+  const storageKey = 'cookieAccepted';
+  const pageBanner = document.getElementById('cookieBanner');
+  try {
+    if (localStorage.getItem('shkatulkaCookieAccepted') === '1') {
+      localStorage.setItem(storageKey, 'yes');
+    }
+    if (localStorage.getItem(storageKey) === 'yes') {
+      if (pageBanner) pageBanner.style.display = 'none';
+      return;
+    }
+  } catch (e) {}
+  if (pageBanner) return;
   if (document.getElementById('cookieNotice')) return;
 
   const notice = document.createElement('div');
@@ -954,7 +964,7 @@ function initCookieNotice() {
   requestAnimationFrame(() => notice.classList.add('show'));
 
   notice.querySelector('.cookie-notice-btn').addEventListener('click', () => {
-    try { localStorage.setItem(storageKey, '1'); } catch (e) {}
+    try { localStorage.setItem(storageKey, 'yes'); } catch (e) {}
     notice.classList.remove('show');
     setTimeout(() => notice.remove(), 250);
   });
