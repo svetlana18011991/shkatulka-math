@@ -139,6 +139,21 @@
       "format": "RAR",
       "publishDate": "2026-12-11",
       "pageUrl": ""
+    },
+    {
+      "id": "oge-v5",
+      "title": "Вариант 5",
+      "category": "varianty",
+      "section": "",
+      "variantNumber": 5,
+      "level": "",
+      "taskNumbers": [],
+      "description": "Вариант 5. Задания 1-5 по теме Тропинки",
+      "composition": [],
+      "downloadFile": "downloads/5 вариант.rar",
+      "format": "ZIP",
+      "publishDate": "2026-12-18",
+      "pageUrl": ""
     }
   ]
 }
