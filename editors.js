@@ -11,6 +11,10 @@
   const description = document.getElementById('editorModalDescription');
   const priceEl = document.getElementById('editorModalPrice');
   const buy = document.getElementById('editorModalBuy');
+  const launch = makeElement('button','editor-launch','Открыть');
+  launch.type = 'button';
+  launch.hidden = true;
+  buy.before(launch);
   const coming = document.getElementById('editorModalComing');
   const videoSection = document.getElementById('editorModalVideo');
   const videoBody = document.getElementById('editorModalVideoBody');
@@ -269,6 +273,12 @@
       more.addEventListener('click', event => openModal(item, event.currentTarget));
       bottom.append(cost,more);
       body.append(tag,heading,descr,bottom);
+      if (item.editorFile) {
+        const open = makeElement('button','editor-launch','Открыть');
+        open.type = 'button';
+        open.onclick = () => window.openSiteEditor(item);
+        body.append(open);
+      }
       article.append(imageBox,body);
       grid.append(article);
     });
@@ -288,8 +298,10 @@
     renderGallery(item);
     priceEl.textContent = priceText(item.price);
     const url = safeUrl(item.buyLink);
-    buy.hidden = !url;
-    coming.hidden = !!url;
+    launch.hidden = !item.editorFile;
+    launch.onclick = () => { closeModal(); window.openSiteEditor(item); };
+    buy.hidden = !!item.editorFile || !url;
+    coming.hidden = !!item.editorFile || !!url;
     if (url) buy.href = url.href;
     else buy.removeAttribute('href');
     showVideo(item);
