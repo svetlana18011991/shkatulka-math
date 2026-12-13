@@ -32,7 +32,7 @@
       match = url.pathname.match(/^\/(?:video|play\/embed)\/([\w-]+)/);
       if (match) return 'https://rutube.ru/play/embed/' + match[1];
     }
-    if (['vk.com', 'vkvideo.ru', 'm.vk.com', 'm.vkvideo.ru'].includes(host)) {
+    if (['vk.ru', 'm.vk.ru', 'vk.com', 'vkvideo.ru', 'm.vk.com', 'm.vkvideo.ru'].includes(host)) {
       const oid = url.searchParams.get('oid');
       const id = url.searchParams.get('id');
       const idFromPath = url.pathname.match(/video(-?\d+)_(\d+)/);
