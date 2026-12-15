@@ -31,5 +31,40 @@ window.EditorPackage = (() => {
     const secret = await key(password, bytes.slice(8,24));
     return decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.slice(24,36)},secret,bytes.slice(36)));
   }
-  return {pack,unpack};
+  // Store a non-extractable, package-specific decryption key, never the password.
+  function accessDB() {
+    return new Promise((resolve,reject) => {
+      const req = indexedDB.open('site-editor-access-v1',1);
+      req.onupgradeneeded = () => req.result.createObjectStore('keys');
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+      req.onblocked = () => reject(Error('Storage blocked'));
+    });
+  }
+  async function accessStore(id, action, value) {
+    const db = await accessDB();
+    try {
+      return await new Promise((resolve,reject) => {
+        const tx = db.transaction('keys',action==='get'?'readonly':'readwrite');
+        const store = tx.objectStore('keys');
+        const req = action==='get'?store.get(id):action==='put'?store.put(value,id):store.delete(id);
+        tx.oncomplete = () => resolve(req.result);
+        tx.onabort = tx.onerror = () => reject(tx.error);
+      });
+    } finally { db.close(); }
+  }
+  async function accessId(bytes,id) {
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256',bytes.slice(0,36)));
+    return id + ':' + Array.from(digest,b=>b.toString(16).padStart(2,'0')).join('');
+  }
+  async function unlock(bytes,password) {
+    if (decode(bytes.slice(0,8))!==paid || !password.trim()) throw Error('Invalid password');
+    const secret = await key(password,bytes.slice(8,24));
+    const html = await unlockWithKey(bytes,secret);
+    return {html,secret};
+  }
+  async function unlockWithKey(bytes,secret) {
+    return decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.slice(24,36)},secret,bytes.slice(36)));
+  }
+  return {pack,unpack,unlock,unlockWithKey,accessId,accessStore};
 })();
