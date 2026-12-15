@@ -1,4 +1,4 @@
-window.openSiteEditor = async item => {
+window.openSiteEditor = async (item, navigation = {}) => {
   const box = document.createElement('dialog');
   box.className = 'site-editor';
   box.setAttribute('aria-labelledby','site-editor-title');
@@ -22,10 +22,15 @@ window.openSiteEditor = async item => {
   const payment = box.querySelector('.site-editor-pay');
   const abort = new AbortController();
   box.querySelector('button').onclick = () => box.close();
-  box.onclose = () => { abort.abort(); box.remove(); };
+  box.onclose = () => {
+    abort.abort();
+    box.remove();
+    if (typeof navigation.onClose === 'function') navigation.onClose();
+  };
   document.body.append(box);
   box.querySelector('strong').textContent = item.title;
   box.showModal();
+  if (typeof navigation.onOpen === 'function') navigation.onOpen(box);
   function display(html) {
     if (!box.open) return;
     const frame = document.createElement('iframe');
