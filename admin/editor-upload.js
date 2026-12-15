@@ -4,6 +4,7 @@
     const [paid,setPaid] = useState(String(value).includes('editor-paid-'));
     const [busy,setBusy] = useState(false);
     const [message,setMessage] = useState('');
+    const [link,setLink] = useState('');
     const [show,setShow] = useState(false);
     const password = useRef(null), input = useRef(null);
     async function attach() {
@@ -16,6 +17,7 @@
         const bundle = await EditorPackage.pack(file, secret);
         const path = await addFile(bundle);
         onChange(path);
+        setLink('');
         input.current.value = '';
         if (password.current) password.current.value = '';
         setMessage('Файл прикреплён. Теперь сохраните карточку вверху страницы.');
@@ -33,11 +35,38 @@
       paid && h('label',null,'Пароль доступа ',h('input',{ref:password,type:show?'text':'password',
         autoComplete:'new-password',disabled:busy,style:{padding:'8px',border:'1px solid #999',borderRadius:'6px'}}),
         button(show?'Скрыть':'Показать',()=>setShow(!show))),
-      h('small',null,paid?'Укажите цену и ссылку на покупку в карточке. Используйте длинный уникальный пароль. Сохраните его для выдачи после оплаты. Восстановить пароль из файла нельзя.':'Укажите стоимость 0 ₽. Файл будет общедоступным.'),
+      h('small',null,paid?'Укажите цену. Ссылку на покупку можно добавить после сохранения карточки. Используйте длинный уникальный пароль. Сохраните его для выдачи после оплаты. Восстановить пароль из файла нельзя.':'Укажите стоимость 0 ₽. Файл будет общедоступным.'),
       h('input',{key:'file',type:'file',ref:input,accept:'.html,.htm',disabled:busy,onChange:()=>setMessage('')}),
       button(busy?'Подготовка…':paid?'Зашифровать и прикрепить':'Прикрепить HTML',attach),
       h('div',{role:'status'},message),
-      value && button('Убрать файл из карточки',()=>{onChange('');setMessage('');}));
+      value && button('Получить ссылку на редактор', async () => {
+        try {
+          const response = await fetch('../editors.json', {cache:'no-store'});
+          if (!response.ok) throw Error('Не удалось прочитать опубликованные карточки.');
+          const data = await response.json();
+          const items = Array.isArray(data) ? data : data.items;
+          const routes = new Set();
+          const letters = {а:'a',б:'b',в:'v',г:'g',д:'d',е:'e',ё:'e',ж:'zh',з:'z',и:'i',й:'y',к:'k',л:'l',м:'m',н:'n',о:'o',п:'p',р:'r',с:'s',т:'t',у:'u',ф:'f',х:'kh',ц:'ts',ч:'ch',ш:'sh',щ:'sch',ъ:'',ы:'y',ь:'',э:'e',ю:'yu',я:'ya'};
+          const known = {'переливашки':'pereliv','учебные гонки':'race','учебная гонка':'race','игровой автомат':'automat','редактор грамот и дипломов':'diploma','своя игра':'quiz','собери снеговика':'snowman','снеговик':'snowman'};
+          const slugify = v => String(v||'').normalize('NFC').toLowerCase().trim().replace(/[а-яё]/g,c=>letters[c]).replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'');
+          let found = '';
+          for (const item of items) {
+            if (!item || typeof item.title !== 'string' || !item.title.trim()) continue;
+            const name = item.title.trim().toLowerCase();
+            const base = slugify(item.slug) || known[name] || (/уютный декабрь/.test(name)?'advent':/новогодн.*конструктор|конструктор.*новогодн/.test(name)?'winter':'') || slugify(item.title) || 'editor';
+            let slug=base,n=2;
+            while(routes.has(slug)) slug=base+'-'+n++;
+            routes.add(slug);
+            if(item.editorFile===value) found=slug;
+          }
+          if(!found) throw Error('Сначала сохраните карточку. Если сайт ещё не обновился, повторите после публикации.');
+          const url = new URL('../redaktory.html#'+found+'/open',location.href).href;
+          setLink(url);
+        } catch(error) { setMessage(error.message); }
+      }),
+      link && h('label',null,'Ссылка на редактор для выдачи после оплаты',h('input',{readOnly:true,value:link,onFocus:e=>e.target.select(),style:{width:'100%',padding:'8px'}}),
+        button('Копировать ссылку',async()=>{try{await navigator.clipboard.writeText(link);setMessage('Ссылка скопирована.');}catch{setMessage('Выделите ссылку и скопируйте вручную.');}})),
+      value && button('Убрать файл из карточки',()=>{onChange('');setLink('');setMessage('');}));
   }
   CMS.registerFieldType('editor-html', EditorUpload);
   CMS.init();
