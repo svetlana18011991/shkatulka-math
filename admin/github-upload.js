@@ -83,8 +83,24 @@
 
     const blobs = new Map();
     for (const file of additions) {
+      let contents = file.contents;
+      const chunkBytes = 3 * 1024 * 1024;
+      const chunkChars = chunkBytes / 3 * 4;
+      if (/^\/?editor-files\/editor-(?:paid|free)-[a-f0-9-]+\.bin$/i.test(file.path) && contents.length > chunkChars) {
+        const size = Math.floor(contents.length / 4) * 3 - (contents.endsWith('==') ? 2 : contents.endsWith('=') ? 1 : 0);
+        const count = Math.ceil(size / chunkBytes);
+        for (let i=0; i<count; i++) {
+          const partPath = file.path + '.part-' + String(i).padStart(3,'0');
+          const part = await send(prefix + '/git/blobs', 'POST', {
+            encoding:'base64', content:contents.slice(i*chunkChars,(i+1)*chunkChars),
+          }, 'Загрузка редактора, часть ' + (i+1) + ' из ' + count);
+          if (!part.sha) throw Error('GitHub не подтвердил загрузку части редактора.');
+          blobs.set(partPath,part.sha);
+        }
+        contents = btoa('SMCHNK01' + JSON.stringify({size,count}));
+      }
       const blob = await send(prefix + '/git/blobs', 'POST', {
-        encoding:'base64', content:file.contents,
+        encoding:'base64', content:contents,
       }, 'Загрузка файла «' + file.path + '»');
       if (!blob.sha) throw new Error('GitHub не подтвердил загрузку файла «' + file.path + '».');
       blobs.set(file.path, blob.sha);
