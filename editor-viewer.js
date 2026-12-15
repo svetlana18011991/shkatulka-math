@@ -4,11 +4,11 @@ window.openSiteEditor = async (item, navigation = {}) => {
   box.setAttribute('aria-labelledby','site-editor-title');
   box.innerHTML = `
     <div class="site-editor-bar"><strong id="site-editor-title"></strong>
-      <button type="button" aria-label="Закрыть редактор">Закрыть ×</button></div>
+      <button type="button" class="site-editor-forget" hidden>Забыть сохранённый доступ</button><button type="button" aria-label="Закрыть редактор">Закрыть ×</button></div>
     <div class="site-editor-body">
       <form hidden>
         <label>Введите пароль доступа<input type="password" autocomplete="off" required></label>
-        <button type="submit">Открыть редактор</button>
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" class="site-editor-remember" style="width:auto;margin:0"> Запомнить на этом устройстве</label><small>Не отмечайте на общих компьютерах.</small><button type="submit">Открыть редактор</button>
       </form>
       <p role="status">Загружаем редактор…</p>
       <div class="site-editor-pay" hidden>
@@ -18,10 +18,12 @@ window.openSiteEditor = async (item, navigation = {}) => {
     </div>`;
   const status = box.querySelector('[role=status]');
   const form = box.querySelector('form');
-  const input = form.querySelector('input');
+  const input = form.querySelector('input[type=password]');
+  const remember = form.querySelector('.site-editor-remember');
+  const forget = box.querySelector('.site-editor-forget');
   const payment = box.querySelector('.site-editor-pay');
   const abort = new AbortController();
-  box.querySelector('button').onclick = () => box.close();
+  box.querySelector('[aria-label="Закрыть редактор"]').onclick = () => box.close();
   box.onclose = () => {
     abort.abort();
     box.remove();
@@ -73,6 +75,28 @@ window.openSiteEditor = async (item, navigation = {}) => {
     const html = await EditorPackage.unpack(bytes);
     if (!box.open) return;
     if (html !== null) return display(html);
+    let accessId = null;
+    forget.onclick = async () => {
+      if (!accessId) return;
+      try {
+        await EditorPackage.accessStore(accessId,'delete');
+        box.close();
+      } catch { alert('Не удалось удалить сохранённый доступ. Попробуйте очистить данные сайта в браузере.'); }
+    };
+    try {
+      accessId = await EditorPackage.accessId(bytes,url.pathname);
+      const saved = await EditorPackage.accessStore(accessId,'get');
+      if (saved && box.open) {
+        try {
+          const restored = await EditorPackage.unlockWithKey(bytes,saved);
+          if (!box.open) return;
+          forget.hidden = false;
+          display(restored);
+          return;
+        } catch { await EditorPackage.accessStore(accessId,'delete'); }
+      }
+    } catch { /* Storage unavailable: manual password entry remains available. */ }
+    if (!box.open) return;
     form.hidden = false;
     status.textContent = '';
     input.focus();
@@ -86,7 +110,17 @@ window.openSiteEditor = async (item, navigation = {}) => {
       if (button.disabled) return;
       button.disabled = true;
       status.textContent = 'Проверяем пароль…';
-      try { display(await EditorPackage.unpack(bytes,input.value)); }
+      try {
+        const unlocked = await EditorPackage.unlock(bytes,input.value);
+        if (!box.open) return;
+        if (remember.checked && accessId) {
+          try {
+            await EditorPackage.accessStore(accessId,'put',unlocked.secret);
+            forget.hidden = false;
+          } catch { alert('Редактор открыт, но браузер не разрешил запомнить доступ.'); }
+        }
+        display(unlocked.html);
+      }
       catch {
         status.textContent = 'Пароль не подошёл. Проверьте раскладку и попробуйте ещё раз.';
         input.select();
