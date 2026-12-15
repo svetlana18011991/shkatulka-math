@@ -47,6 +47,12 @@ window.openSiteEditor = async (item, navigation = {}) => {
   try {
     const url = new URL(item.editorFile, location.href);
     if (url.origin !== location.origin || !url.pathname.endsWith('.bin')) throw Error();
+    // Package paths contain a fresh UUID on every upload. Cache only immutable
+    // encrypted chunks, never decoded HTML or passwords.
+    let packageCache = null;
+    if (/\/editor-files\/editor-paid-[a-f0-9-]+\.bin$/i.test(url.pathname)) {
+      try { packageCache = await caches.open('site-editor-encrypted-parts-v1'); } catch {}
+    }
     const response = await fetch(url,{signal:abort.signal,redirect:'error'});
     if (!response.ok) throw Error();
     let bytes = await response.arrayBuffer();
@@ -73,10 +79,27 @@ window.openSiteEditor = async (item, navigation = {}) => {
           let chunk;
           for (let attempt=0; attempt<2; attempt++) {
             try {
-              const res = await fetch(part,{signal:group.signal,redirect:'error'});
-              if (!res.ok) throw Error('Missing package part');
-              chunk = new Uint8Array(await res.arrayBuffer());
-              if (chunk.length !== expected) throw Error('Invalid part size');
+              if (packageCache && attempt === 0) {
+                try {
+                  const cached = await packageCache.match(part.href);
+                  if (cached) {
+                    const local = new Uint8Array(await cached.arrayBuffer());
+                    if (local.length === expected) chunk = local;
+                    else await packageCache.delete(part.href);
+                  }
+                } catch {}
+              }
+              if (!chunk) {
+                const res = await fetch(part,{signal:group.signal,redirect:'error'});
+                if (!res.ok) throw Error('Missing package part');
+                chunk = new Uint8Array(await res.arrayBuffer());
+                if (chunk.length !== expected) throw Error('Invalid part size');
+                if (packageCache) {
+                  try {
+                    await packageCache.put(part.href,new Response(chunk,{headers:{'Content-Type':'application/octet-stream'}}));
+                  } catch {}
+                }
+              }
               break;
             } catch(error) {
               chunk = null;
