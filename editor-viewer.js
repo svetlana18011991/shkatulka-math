@@ -57,19 +57,45 @@ window.openSiteEditor = async (item, navigation = {}) => {
           manifest.size > 100 * 1024 * 1024 || !Number.isInteger(manifest.count) ||
           manifest.count !== Math.ceil(manifest.size / (3 * 1024 * 1024))) throw Error('Invalid package');
       const assembled = new Uint8Array(manifest.size);
-      let offset = 0;
-      for (let i=0; i<manifest.count; i++) {
-        const part = new URL(url.href);
-        part.pathname += '.part-' + String(i).padStart(3,'0');
-        const res = await fetch(part,{signal:abort.signal,redirect:'error'});
-        if (!res.ok) throw Error('Missing package part');
-        const chunk = new Uint8Array(await res.arrayBuffer());
-        if (chunk.length !== Math.min(3 * 1024 * 1024, manifest.size-offset)) throw Error('Invalid part size');
-        assembled.set(chunk,offset);
-        offset += chunk.length;
-        if (!box.open) return;
-        status.textContent = 'Загружаем редактор… ' + Math.round(offset/manifest.size*100) + '%';
+      const chunkSize = 3 * 1024 * 1024;
+      let nextPart = 0, loaded = 0;
+      const group = new AbortController();
+      const cancel = () => group.abort();
+      abort.signal.addEventListener('abort',cancel,{once:true});
+      if (abort.signal.aborted) cancel();
+      async function worker() {
+        while (!group.signal.aborted && nextPart < manifest.count) {
+          const i = nextPart++;
+          const offset = i * chunkSize;
+          const part = new URL(url.href);
+          part.pathname += '.part-' + String(i).padStart(3,'0');
+          const expected = Math.min(chunkSize,manifest.size-offset);
+          let chunk;
+          for (let attempt=0; attempt<2; attempt++) {
+            try {
+              const res = await fetch(part,{signal:group.signal,redirect:'error'});
+              if (!res.ok) throw Error('Missing package part');
+              chunk = new Uint8Array(await res.arrayBuffer());
+              if (chunk.length !== expected) throw Error('Invalid part size');
+              break;
+            } catch(error) {
+              chunk = null;
+              if (group.signal.aborted || attempt===1) throw error;
+            }
+          }
+          assembled.set(chunk,offset);
+          loaded += chunk.length;
+          if (box.open) status.textContent = 'Загружаем редактор… ' + Math.round(loaded/manifest.size*100) + '%';
+        }
       }
+      try {
+        await Promise.all(Array.from({length:Math.min(5,manifest.count)},()=>worker()));
+      } catch(error) {
+        group.abort();
+        throw error;
+      } finally { abort.signal.removeEventListener('abort',cancel); }
+      if (!box.open || abort.signal.aborted) return;
+      if (loaded !== manifest.size) throw Error('Incomplete package');
       bytes = assembled.buffer;
     }
     const html = await EditorPackage.unpack(bytes);
