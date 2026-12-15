@@ -47,7 +47,29 @@ window.openSiteEditor = async (item, navigation = {}) => {
     if (url.origin !== location.origin || !url.pathname.endsWith('.bin')) throw Error();
     const response = await fetch(url,{signal:abort.signal,redirect:'error'});
     if (!response.ok) throw Error();
-    const bytes = await response.arrayBuffer();
+    let bytes = await response.arrayBuffer();
+    // Large packages are stored as a small manifest plus binary chunks.
+    if (new TextDecoder().decode(bytes.slice(0,8)) === 'SMCHNK01') {
+      const manifest = JSON.parse(new TextDecoder().decode(bytes.slice(8)));
+      if (!Number.isSafeInteger(manifest.size) || manifest.size < 1 ||
+          manifest.size > 100 * 1024 * 1024 || !Number.isInteger(manifest.count) ||
+          manifest.count !== Math.ceil(manifest.size / (3 * 1024 * 1024))) throw Error('Invalid package');
+      const assembled = new Uint8Array(manifest.size);
+      let offset = 0;
+      for (let i=0; i<manifest.count; i++) {
+        const part = new URL(url.href);
+        part.pathname += '.part-' + String(i).padStart(3,'0');
+        const res = await fetch(part,{signal:abort.signal,redirect:'error'});
+        if (!res.ok) throw Error('Missing package part');
+        const chunk = new Uint8Array(await res.arrayBuffer());
+        if (chunk.length !== Math.min(3 * 1024 * 1024, manifest.size-offset)) throw Error('Invalid part size');
+        assembled.set(chunk,offset);
+        offset += chunk.length;
+        if (!box.open) return;
+        status.textContent = 'Загружаем редактор… ' + Math.round(offset/manifest.size*100) + '%';
+      }
+      bytes = assembled.buffer;
+    }
     const html = await EditorPackage.unpack(bytes);
     if (!box.open) return;
     if (html !== null) return display(html);
