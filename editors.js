@@ -398,8 +398,10 @@
     const url = safeUrl(item.buyLink);
     launch.hidden = !item.editorFile;
     launch.onclick = event => showEditor(item, event.currentTarget);
-    buy.hidden = !!item.editorFile || !url;
-    coming.hidden = !!item.editorFile || !!url;
+    const protectedEditor = String(item.editorFile || '').includes('editor-paid-');
+    buy.hidden = !url || (!!item.editorFile && !protectedEditor && normalizedPrice(item.price) === 0);
+    coming.hidden = !!url || (!!item.editorFile && !protectedEditor);
+    if (!coming.hidden && protectedEditor) coming.textContent = 'Оплата пока недоступна.';
     if (url) buy.href = url.href;
     else buy.removeAttribute('href');
     showVideo(item);
