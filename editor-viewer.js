@@ -39,7 +39,47 @@ window.openSiteEditor = async (item, navigation = {}) => {
     frame.title = item.title;
     frame.setAttribute('sandbox','allow-scripts allow-downloads allow-modals allow-popups allow-popups-to-escape-sandbox allow-forms');
     frame.allow = 'fullscreen';
-    frame.srcdoc = html;
+    // The winter editor uses a nested srcdoc frame and direct parent/child
+    // calls. Give that editor its own opaque data-document origin, shared
+    // by its internal srcdoc, without granting access to the site origin.
+    if (/^Конструктор новогодних игр$/i.test(String(item.title).trim())) {
+      frame.sandbox.add('allow-same-origin');
+      const marker = 'winter-editor-bootstrap-v1';
+      const bootstrap = '<!doctype html><meta charset="utf-8"><script>' +
+        'addEventListener("message",function receive(e){' +
+        'if(e.source!==parent||!e.data||e.data.type!=="'+marker+'-html"||typeof e.data.html!=="string")return;' +
+        'removeEventListener("message",receive);document.open();document.write(e.data.html);document.close();});' +
+        'parent.postMessage({type:"'+marker+'-ready"},"*");' +
+        '<'+'/script>';
+      let timer;
+      const cleanup = () => {
+        clearTimeout(timer);
+        window.removeEventListener('message', receive);
+        abort.signal.removeEventListener('abort', cleanup);
+      };
+      const receive = event => {
+        if (event.source !== frame.contentWindow || event.origin !== 'null' ||
+            event.data?.type !== marker+'-ready') return;
+        cleanup();
+        if (box.open && !abort.signal.aborted) {
+          frame.contentWindow.postMessage({type:marker+'-html',html}, '*');
+        }
+      };
+      window.addEventListener('message', receive);
+      abort.signal.addEventListener('abort', cleanup, {once:true});
+      timer = setTimeout(() => {
+        cleanup();
+        if (box.open) {
+          const error = document.createElement('p');
+          error.setAttribute('role','status');
+          error.textContent = 'Не удалось запустить новогодний редактор. Закройте его и откройте снова.';
+          frame.replaceWith(error);
+        }
+      }, 20000);
+      frame.src = 'data:text/html;charset=utf-8,' + encodeURIComponent(bootstrap);
+    } else {
+      frame.srcdoc = html;
+    }
     input.value = '';
     box.classList.add('site-editor-running');
     box.querySelector('.site-editor-body').replaceWith(frame);
