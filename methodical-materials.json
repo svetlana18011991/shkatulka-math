@@ -154,6 +154,21 @@
       "format": "ZIP",
       "publishDate": "2026-12-18",
       "pageUrl": ""
+    },
+    {
+      "id": "oge-variant -6",
+      "title": "Вариант 6",
+      "category": "varianty",
+      "section": "",
+      "variantNumber": 6,
+      "level": "",
+      "taskNumbers": [],
+      "description": "Вариант 6. Задания 1-5 \"План квартиры\"",
+      "composition": [],
+      "downloadFile": "downloads/6 вариант.rar",
+      "format": "ZIP",
+      "publishDate": "2026-12-25",
+      "pageUrl": ""
     }
   ]
 }
