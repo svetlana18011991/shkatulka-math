@@ -44,8 +44,8 @@
     el.style.cssText='position:fixed;bottom:20px;right:20px;z-index:2147483647;width:min(420px,90vw);padding:16px;background:#fff;color:#222;border:1px solid #999;border-radius:12px;box-shadow:0 6px 24px #0003;font:15px system-ui';
     const title=document.createElement('strong'), detail=document.createElement('div'), bar=document.createElement('progress');
     title.textContent='Сохранение на GitHub';bar.max=100;bar.value=0;bar.style.cssText='width:100%;margin:12px 0';
-    el.append(title,bar,detail);document.body.append(el);
-    return {set(done,total,message){bar.value=total?Math.min(100,done/total*100):0;detail.textContent=message},close(){el.remove()}};
+    const activity=document.createElement('small');activity.style.cssText='display:block;margin-top:8px;overflow-wrap:anywhere';el.append(title,bar,detail,activity);document.body.append(el);
+    return {note(message){activity.textContent=message},set(done,total,message){bar.value=total?Math.min(100,done/total*100):0;detail.textContent=message},close(){el.remove()}};
   }
   async function saveWithSeparateBlobs(request, options, panel) {
     const { input, aliases, additions, deletions } = request;
@@ -56,23 +56,36 @@
     headers.set('X-GitHub-Api-Version', '2022-11-28');
 
     async function send(url, method, body, operation) {
-      let response;
+      let response, data;
       const retryable = url.endsWith('/git/blobs');
       for (let attempt=0;;attempt++) {
+      const controller = new AbortController();
+      const cancel = () => controller.abort();
+      options.signal?.addEventListener('abort',cancel,{once:true});
+      if(options.signal?.aborted)cancel();
+      const timeout = setTimeout(cancel,90000);
+      panel.note(operation+' · попытка '+(attempt+1)+' из '+(retryable?4:1));
       try {
         response = await nativeFetch(url, {
-          ...options, method, headers:url === graphql ? options.headers : headers,
+          ...options, signal:controller.signal, method, headers:url === graphql ? options.headers : headers,
           body:body === undefined ? undefined : JSON.stringify(body),
         });
+        data = await response.json();
       } catch (error) {
-        if (error.name === 'AbortError') throw error;
-        if (retryable && attempt<3) { await new Promise(resolve=>setTimeout(resolve,1000*2**attempt)); continue; }
-        throw new Error(operation + ': соединение с GitHub прервано. Проверьте подключение и повторите сохранение.');
+        if (options.signal?.aborted) throw error;
+        if (retryable && attempt<3) {
+          panel.note(operation+' · нет ответа, повторяем соединение');
+          await new Promise(resolve=>setTimeout(resolve,1000*2**attempt)); continue;
+        }
+        throw new Error(operation + ': GitHub не ответил или соединение прервано. Проверьте подключение и повторите сохранение.');
+      } finally {
+        clearTimeout(timeout);
+        options.signal?.removeEventListener('abort',cancel);
       }
-      if (retryable && [429,500,502,503,504].includes(response.status) && attempt<3) { await new Promise(resolve=>setTimeout(resolve,1000*2**attempt)); continue; }
-      let data;
-      try { data = await response.json(); }
-      catch (_) { throw new Error(operation + ': GitHub вернул неожиданный ответ (HTTP ' + response.status + ').'); }
+      if (retryable && [429,500,502,503,504].includes(response.status) && attempt<3) {
+        panel.note(operation+' · HTTP '+response.status+', повторяем');
+        await new Promise(resolve=>setTimeout(resolve,1000*2**attempt)); continue;
+      }
       if (!response.ok || data.errors?.length) {
         const detail = data.errors?.map(error => error.message).join('; ') || data.message || ('HTTP ' + response.status);
         throw new Error(operation + ': ' + detail);
