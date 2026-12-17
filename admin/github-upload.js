@@ -37,17 +37,7 @@
     } catch (_) { return null; }
   }
 
-  const uploadedParts = new Map();
-  function progressPanel() {
-    const el=document.createElement('div');
-    el.setAttribute('role','status');
-    el.style.cssText='position:fixed;bottom:20px;right:20px;z-index:2147483647;width:min(420px,90vw);padding:16px;background:#fff;color:#222;border:1px solid #999;border-radius:12px;box-shadow:0 6px 24px #0003;font:15px system-ui';
-    const title=document.createElement('strong'), detail=document.createElement('div'), bar=document.createElement('progress');
-    title.textContent='Сохранение на GitHub';bar.max=100;bar.value=0;bar.style.cssText='width:100%;margin:12px 0';
-    const activity=document.createElement('small');activity.style.cssText='display:block;margin-top:8px;overflow-wrap:anywhere';el.append(title,bar,detail,activity);document.body.append(el);
-    return {note(message){activity.textContent=message},set(done,total,message){bar.value=total?Math.min(100,done/total*100):0;detail.textContent=message},close(){el.remove()}};
-  }
-  async function saveWithSeparateBlobs(request, options, panel) {
+  async function saveWithSeparateBlobs(request, options) {
     const { input, aliases, additions, deletions } = request;
     const prefix = api + '/repos/' + repository;
     const headers = new Headers(options.headers);
@@ -56,42 +46,24 @@
     headers.set('X-GitHub-Api-Version', '2022-11-28');
 
     async function send(url, method, body, operation) {
-      let response, data;
-      const retryable = url.endsWith('/git/blobs');
-      for (let attempt=0;;attempt++) {
-      const controller = new AbortController();
-      const cancel = () => controller.abort();
-      options.signal?.addEventListener('abort',cancel,{once:true});
-      if(options.signal?.aborted)cancel();
-      const timeout = setTimeout(cancel,90000);
-      panel.note(operation+' · попытка '+(attempt+1)+' из '+(retryable?4:1));
+      let response;
       try {
         response = await nativeFetch(url, {
-          ...options, signal:controller.signal, method, headers:url === graphql ? options.headers : headers,
+          ...options, method, headers:url === graphql ? options.headers : headers,
           body:body === undefined ? undefined : JSON.stringify(body),
         });
-        data = await response.json();
       } catch (error) {
-        if (options.signal?.aborted) throw error;
-        if (retryable && attempt<3) {
-          panel.note(operation+' · нет ответа, повторяем соединение');
-          await new Promise(resolve=>setTimeout(resolve,1000*2**attempt)); continue;
-        }
-        throw new Error(operation + ': GitHub не ответил или соединение прервано. Проверьте подключение и повторите сохранение.');
-      } finally {
-        clearTimeout(timeout);
-        options.signal?.removeEventListener('abort',cancel);
+        if (error.name === 'AbortError') throw error;
+        throw new Error(operation + ': соединение с GitHub прервано. Проверьте подключение и повторите сохранение.');
       }
-      if (retryable && [429,500,502,503,504].includes(response.status) && attempt<3) {
-        panel.note(operation+' · HTTP '+response.status+', повторяем');
-        await new Promise(resolve=>setTimeout(resolve,1000*2**attempt)); continue;
-      }
+      let data;
+      try { data = await response.json(); }
+      catch (_) { throw new Error(operation + ': GitHub вернул неожиданный ответ (HTTP ' + response.status + ').'); }
       if (!response.ok || data.errors?.length) {
         const detail = data.errors?.map(error => error.message).join('; ') || data.message || ('HTTP ' + response.status);
         throw new Error(operation + ': ' + detail);
       }
       return data;
-      }
     }
 
     // Reject oversize files before creating any Git objects.
@@ -109,11 +81,6 @@
     const parent = await send(prefix + '/git/commits/' + input.expectedHeadOid, 'GET', undefined, 'Чтение текущей версии');
     if (!repo.node_id || !parent.tree?.sha) throw new Error('Не удалось определить текущую версию каталога на GitHub.');
 
-    const byteSize = content => Math.floor(content.length/4)*3-(content.endsWith('==')?2:content.endsWith('=')?1:0);
-    const total = additions.reduce((n,f)=>n+byteSize(f.contents),0);
-    let completed=0, reused=0;
-    function report(message){panel.set(completed,total,message+' · '+(completed/1048576).toFixed(1)+' / '+(total/1048576).toFixed(1)+' МБ · '+Math.floor(100*completed/Math.max(1,total))+'%'+(reused?' · повторно использовано '+(reused/1048576).toFixed(1)+' МБ':''))}
-    report('Начинаем загрузку');
     const blobs = new Map();
     for (const file of additions) {
       let contents = file.contents;
@@ -122,29 +89,14 @@
       if (/^\/?editor-files\/editor-(?:paid|free)-[a-f0-9-]+\.bin$/i.test(file.path) && contents.length > chunkChars) {
         const size = Math.floor(contents.length / 4) * 3 - (contents.endsWith('==') ? 2 : contents.endsWith('=') ? 1 : 0);
         const count = Math.ceil(size / chunkBytes);
-        let next=0, failure=null, finished=0;
-        async function worker(){
-        while(!failure && next<count){
-          const i=next++;
-          try {
+        for (let i=0; i<count; i++) {
           const partPath = file.path + '.part-' + String(i).padStart(3,'0');
-          const content = contents.slice(i*chunkChars,(i+1)*chunkChars);
-          const digest = new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(content)));
-          const cacheKey = Array.from(digest,b=>b.toString(16).padStart(2,'0')).join('');
-          const cached=uploadedParts.has(cacheKey);
-          const part = cached ? {sha:uploadedParts.get(cacheKey)} : await send(prefix + '/git/blobs', 'POST', {
-            encoding:'base64', content,
+          const part = await send(prefix + '/git/blobs', 'POST', {
+            encoding:'base64', content:contents.slice(i*chunkChars,(i+1)*chunkChars),
           }, 'Загрузка редактора, часть ' + (i+1) + ' из ' + count);
-          if (part.sha) { uploadedParts.set(cacheKey,part.sha); if(uploadedParts.size>128) uploadedParts.delete(uploadedParts.keys().next().value); }
           if (!part.sha) throw Error('GitHub не подтвердил загрузку части редактора.');
           blobs.set(partPath,part.sha);
-          completed+=byteSize(content);if(cached)reused+=byteSize(content);
-          finished++;report('Части редактора: '+finished+' из '+count);
-          } catch(error){failure ||= error;}
         }
-        }
-        await Promise.all(Array.from({length:Math.min(3,count)},worker));
-        if(failure)throw failure;
         contents = btoa('SMCHNK01' + JSON.stringify({size,count}));
       }
       const blob = await send(prefix + '/git/blobs', 'POST', {
@@ -152,10 +104,7 @@
       }, 'Загрузка файла «' + file.path + '»');
       if (!blob.sha) throw new Error('GitHub не подтвердил загрузку файла «' + file.path + '».');
       blobs.set(file.path, blob.sha);
-      if(contents===file.contents)completed+=byteSize(contents);
-      report('Файл подготовлен');
     }
-    report('Все данные отправлены. Публикуем каталог…');
     const entries = new Map();
     deletions.forEach(file => entries.set(file.path, { path:file.path, mode:'100644', type:'blob', sha:null }));
     // A replacement can appear in both lists; its new contents take precedence.
@@ -188,14 +137,11 @@
     const request = getCommitRequest(resource, options);
     if (!request) return nativeFetch(resource, options);
     let response;
-    const panel=progressPanel();
-    panel.set(0,1,'Подключаемся к GitHub…');
-    try { response = await saveWithSeparateBlobs(request, options, panel); }
+    try { response = await saveWithSeparateBlobs(request, options); }
     catch (error) {
       if (error.name === 'AbortError') throw error;
       response = { errors:[{ message:error.message || 'Не удалось сохранить видео на GitHub.' }] };
     }
-    finally { panel.close(); }
     return new Response(JSON.stringify(response), { status:200, headers:{ 'Content-Type':'application/json' } });
   };
 })();
