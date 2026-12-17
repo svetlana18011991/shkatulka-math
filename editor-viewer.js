@@ -33,7 +33,7 @@ window.openSiteEditor = async (item, navigation = {}) => {
   box.querySelector('strong').textContent = item.title;
   box.showModal();
   if (typeof navigation.onOpen === 'function') navigation.onOpen(box);
-  function display(html) {
+  function display(html, loadGame) {
     if (!box.open) return;
     const frame = document.createElement('iframe');
     frame.title = item.title;
@@ -42,7 +42,7 @@ window.openSiteEditor = async (item, navigation = {}) => {
     // The winter editor uses a nested srcdoc frame and direct parent/child
     // calls. Give that editor its own opaque data-document origin, shared
     // by its internal srcdoc, without granting access to the site origin.
-    if (/^Конструктор новогодних игр$/i.test(String(item.title).trim())) {
+    if (loadGame || /^Конструктор новогодних игр$/i.test(String(item.title).trim())) {
       frame.sandbox.add('allow-same-origin');
       const marker = 'winter-editor-bootstrap-v1';
       const bootstrap = '<!doctype html><meta charset="utf-8"><script>' +
@@ -80,6 +80,7 @@ window.openSiteEditor = async (item, navigation = {}) => {
     } else {
       frame.srcdoc = html;
     }
+    if(loadGame) EditorLazy.serve(frame,loadGame,abort.signal);
     input.value = '';
     box.classList.add('site-editor-running');
     box.querySelector('.site-editor-body').replaceWith(frame);
@@ -93,15 +94,65 @@ window.openSiteEditor = async (item, navigation = {}) => {
     if (/\/editor-files\/editor-paid-[a-f0-9-]+\.bin$/i.test(url.pathname)) {
       try { packageCache = await caches.open('site-editor-encrypted-parts-v1'); } catch {}
     }
+    const paidPath = /\/editor-files\/editor-paid-[a-f0-9-]+\.bin$/i.test(url.pathname);
+    if (paidPath) {
+      form.hidden = false;
+      input.focus();
+      status.textContent = 'Загружаем редактор… Можно уже ввести пароль.';
+      if (typeof item.buyLink === 'string' && /^https:\/\//i.test(item.buyLink.trim())) {
+        payment.querySelector('a').href = item.buyLink.trim();
+        payment.hidden = false;
+      }
+    }
+    let pendingSubmit = false;
+    form.onsubmit = event => {
+      event.preventDefault();
+      pendingSubmit = true;
+      status.textContent = 'Пароль принят для проверки после загрузки.';
+    };
     const response = await fetch(url,{signal:abort.signal,redirect:'error'});
     if (!response.ok) throw Error();
     let bytes = await response.arrayBuffer();
+    async function openLazy(read,size) {
+      const session=await EditorLazy.session(read,size);
+      if(!box.open)return;
+      if(!session.encrypted){const opened=await session.open(null);return display(opened.html,opened.game)}
+      const accessId=await EditorPackage.accessId(session.prefix,url.pathname);
+      forget.onclick=async()=>{try{await EditorPackage.accessStore(accessId,'delete');box.close()}catch{alert('Не удалось удалить сохранённый доступ.')}};
+      try{
+        const saved=await EditorPackage.accessStore(accessId,'get');
+        if(saved&&box.open){
+          try{const opened=await session.open(saved);if(box.open){forget.hidden=false;display(opened.html,opened.game)}return}
+          catch{await EditorPackage.accessStore(accessId,'delete')}
+        }
+      }catch{}
+      if(!box.open)return;
+      form.hidden=false;status.textContent='';input.focus();
+      form.onsubmit=async event=>{
+        event.preventDefault();const button=form.querySelector('button');if(button.disabled)return;
+        button.disabled=true;status.textContent='Проверяем пароль…';
+        try{
+          const secret=await session.derive(input.value),opened=await session.open(secret);
+          if(!box.open)return;
+          if(remember.checked)try{await EditorPackage.accessStore(accessId,'put',secret);forget.hidden=false}catch{}
+          display(opened.html,opened.game);
+        }catch{status.textContent='Не удалось открыть редактор. Проверьте пароль и подключение.';input.select()}
+        finally{button.disabled=false}
+      };
+      if(pendingSubmit&&input.value)form.requestSubmit();
+    }
+
+    if(EditorLazy.isPackage(bytes)){
+      return await openLazy(async (start,length)=>new Uint8Array(bytes.slice(start,start+length)),bytes.byteLength);
+    }
     // Large packages are stored as a small manifest plus binary chunks.
     if (new TextDecoder().decode(bytes.slice(0,8)) === 'SMCHNK01') {
       const manifest = JSON.parse(new TextDecoder().decode(bytes.slice(8)));
       if (!Number.isSafeInteger(manifest.size) || manifest.size < 1 ||
           manifest.size > 100 * 1024 * 1024 || !Number.isInteger(manifest.count) ||
           manifest.count !== Math.ceil(manifest.size / (3 * 1024 * 1024))) throw Error('Invalid package');
+      const read=EditorLazy.rangeReader(url,manifest,abort.signal,packageCache);
+      if(EditorLazy.isPackage(await read(0,8)))return await openLazy(read,manifest.size);
       const assembled = new Uint8Array(manifest.size);
       const chunkSize = 3 * 1024 * 1024;
       let nextPart = 0, loaded = 0;
@@ -161,6 +212,7 @@ window.openSiteEditor = async (item, navigation = {}) => {
       if (loaded !== manifest.size) throw Error('Incomplete package');
       bytes = assembled.buffer;
     }
+    status.textContent = 'Подготавливаем редактор…';
     const html = await EditorPackage.unpack(bytes);
     if (!box.open) return;
     if (html !== null) return display(html);
@@ -215,6 +267,7 @@ window.openSiteEditor = async (item, navigation = {}) => {
         input.select();
       } finally { button.disabled = false; }
     };
+    if (pendingSubmit && input.value && box.open) form.requestSubmit();
   } catch {
     status.textContent = 'Не удалось загрузить редактор. Обновите страницу или попробуйте позже.';
   }

@@ -37,6 +37,7 @@
     } catch (_) { return null; }
   }
 
+  const uploadedParts = new Map();
   async function saveWithSeparateBlobs(request, options) {
     const { input, aliases, additions, deletions } = request;
     const prefix = api + '/repos/' + repository;
@@ -47,6 +48,8 @@
 
     async function send(url, method, body, operation) {
       let response;
+      const retryable = url.endsWith('/git/blobs');
+      for (let attempt=0;;attempt++) {
       try {
         response = await nativeFetch(url, {
           ...options, method, headers:url === graphql ? options.headers : headers,
@@ -54,8 +57,10 @@
         });
       } catch (error) {
         if (error.name === 'AbortError') throw error;
+        if (retryable && attempt<3) { await new Promise(resolve=>setTimeout(resolve,1000*2**attempt)); continue; }
         throw new Error(operation + ': соединение с GitHub прервано. Проверьте подключение и повторите сохранение.');
       }
+      if (retryable && [429,500,502,503,504].includes(response.status) && attempt<3) { await new Promise(resolve=>setTimeout(resolve,1000*2**attempt)); continue; }
       let data;
       try { data = await response.json(); }
       catch (_) { throw new Error(operation + ': GitHub вернул неожиданный ответ (HTTP ' + response.status + ').'); }
@@ -64,6 +69,7 @@
         throw new Error(operation + ': ' + detail);
       }
       return data;
+      }
     }
 
     // Reject oversize files before creating any Git objects.
@@ -91,9 +97,13 @@
         const count = Math.ceil(size / chunkBytes);
         for (let i=0; i<count; i++) {
           const partPath = file.path + '.part-' + String(i).padStart(3,'0');
-          const part = await send(prefix + '/git/blobs', 'POST', {
-            encoding:'base64', content:contents.slice(i*chunkChars,(i+1)*chunkChars),
+          const content = contents.slice(i*chunkChars,(i+1)*chunkChars);
+          const digest = new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(content)));
+          const cacheKey = Array.from(digest,b=>b.toString(16).padStart(2,'0')).join('');
+          const part = uploadedParts.has(cacheKey) ? {sha:uploadedParts.get(cacheKey)} : await send(prefix + '/git/blobs', 'POST', {
+            encoding:'base64', content,
           }, 'Загрузка редактора, часть ' + (i+1) + ' из ' + count);
+          if (part.sha) { uploadedParts.set(cacheKey,part.sha); if(uploadedParts.size>128) uploadedParts.delete(uploadedParts.keys().next().value); }
           if (!part.sha) throw Error('GitHub не подтвердил загрузку части редактора.');
           blobs.set(partPath,part.sha);
         }
