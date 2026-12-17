@@ -6,6 +6,7 @@
     const [message,setMessage] = useState('');
     const [link,setLink] = useState('');
     const [show,setShow] = useState(false);
+    const [existing,setExisting] = useState('');
     const password = useRef(null), input = useRef(null);
     async function attach() {
       const file = input.current.files[0];
@@ -24,6 +25,20 @@
       } catch (error) { setMessage('Файл не прикреплён. ' + error.message); }
       finally { setBusy(false); }
     }
+    async function usePublished() {
+      const candidate=existing.trim();
+      if(!/^\/editor-files\/editor-(?:paid|free)-[a-f0-9-]+\.bin$/i.test(candidate))return setMessage('Укажите путь к опубликованному файлу .bin.');
+      setBusy(true);
+      try {
+        const response=await fetch('..'+candidate,{cache:'no-store'});
+        if(!response.ok)throw Error('Файл ещё не опубликован на сайте.');
+        const bytes=await response.arrayBuffer();
+        const header=new TextDecoder().decode(bytes.slice(0,8));
+        if(!['SMCHNK01','SMFREE01','SMFREE02','SMPAID01','SMPAID02','SMLAZY01','SMLAZF01'].includes(header))throw Error('Неизвестный формат.');
+        if(paid!==candidate.includes('editor-paid-'))throw Error('Тип доступа не совпадает с выбранным.');
+        onChange(candidate);setLink('');setMessage('Опубликованный файл прикреплён. Сохраните карточку.');
+      }catch(error){setMessage(error.message)}finally{setBusy(false)}
+    }
     const button = (text, action) => h('button',{type:'button',disabled:busy,onClick:action,
       style:{padding:'9px 14px',borderRadius:'8px',border:'1px solid #977585',cursor:'pointer'}},text);
     return h('div',{style:{display:'grid',gap:'10px',padding:'14px',border:'1px solid #99889966',borderRadius:'12px'}},
@@ -38,6 +53,7 @@
       h('small',null,paid?'Укажите цену. Ссылку на покупку можно добавить после сохранения карточки. Используйте длинный уникальный пароль. Сохраните его для выдачи после оплаты. Восстановить пароль из файла нельзя.':'Укажите стоимость 0 ₽. Файл будет общедоступным.'),
       h('input',{key:'file',type:'file',ref:input,accept:'.html,.htm',disabled:busy,onChange:()=>setMessage('')}),
       button(busy?'Подготовка…':paid?'Зашифровать и прикрепить':'Прикрепить HTML',attach),
+      h('details',null,h('summary',null,'Прикрепить уже загруженный пакет'),h('input',{value:existing,onChange:e=>setExisting(e.target.value),placeholder:'/editor-files/editor-paid-… .bin',style:{width:'100%'}}),button('Прикрепить по пути',usePublished)),
       h('div',{role:'status'},message),
       value && button('Получить ссылку на редактор', async () => {
         try {
