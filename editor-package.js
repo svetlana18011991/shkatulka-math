@@ -2,15 +2,7 @@
 window.EditorPackage = (() => {
   const encode = text => new TextEncoder().encode(text);
   const decode = bytes => new TextDecoder().decode(bytes);
-  const free = 'SMFREE01', paid = 'SMPAID01', freeZip = 'SMFREE02', paidZip = 'SMPAID02';
-  const isPaid = header => header === paid || header === paidZip;
-  async function transform(bytes, mode) {
-    const stream = new Blob([bytes]).stream().pipeThrough(mode === 'gzip' ? new CompressionStream('gzip') : new DecompressionStream('gzip'));
-    return new Response(stream).arrayBuffer();
-  }
-  async function payload(bytes, header) {
-    return decode(header === paidZip || header === freeZip ? await transform(bytes,'gunzip') : bytes);
-  }
+  const free = 'SMFREE01', paid = 'SMPAID01';
   async function key(password, salt) {
     const raw = await crypto.subtle.importKey('raw', encode(password.trim().normalize('NFC')),
       'PBKDF2', false, ['deriveKey']);
@@ -20,31 +12,24 @@ window.EditorPackage = (() => {
   async function pack(file, password = '') {
     if (!/\.html?$/i.test(file.name) || !/<(?:html|!doctype html|script|body)\b/i.test(await file.slice(0,65536).text()))
       throw Error('Выберите самостоятельный HTML-файл редактора.');
-    let raw = await file.arrayBuffer(), compressed = false;
-    if (typeof CompressionStream === 'function') {
-      try {
-        const zipped = await transform(raw,'gzip');
-        if (zipped.byteLength < raw.byteLength) { raw = zipped; compressed = true; }
-      } catch {}
-    }
-    const parts = [password ? (compressed ? paidZip : paid) : (compressed ? freeZip : free)];
+    const parts = [password ? paid : free];
     if (password) {
       if (!password.trim()) throw Error('Введите пароль.');
       const salt = crypto.getRandomValues(new Uint8Array(16));
       const iv = crypto.getRandomValues(new Uint8Array(12));
-      const cipher = await crypto.subtle.encrypt({name:'AES-GCM', iv}, await key(password,salt), raw);
+      const cipher = await crypto.subtle.encrypt({name:'AES-GCM', iv}, await key(password,salt), await file.arrayBuffer());
       parts.push(salt, iv, cipher);
-    } else parts.push(raw);
+    } else parts.push(file);
     const name = 'editor-' + (password ? 'paid-' : 'free-') + crypto.randomUUID() + '.bin';
     return new File(parts, name, {type:'application/octet-stream'});
   }
   async function unpack(bytes, password = '') {
     const header = decode(bytes.slice(0,8));
-    if (header === free || header === freeZip) return payload(bytes.slice(8),header);
-    if (!isPaid(header) || bytes.byteLength < 53) throw Error('Неверный формат файла редактора.');
+    if (header === free) return decode(bytes.slice(8));
+    if (header !== paid || bytes.byteLength < 53) throw Error('Неверный формат файла редактора.');
     if (!password) return null;
     const secret = await key(password, bytes.slice(8,24));
-    return payload(await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.slice(24,36)},secret,bytes.slice(36)),decode(bytes.slice(0,8)));
+    return decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.slice(24,36)},secret,bytes.slice(36)));
   }
   // Store a non-extractable, package-specific decryption key, never the password.
   function accessDB() {
@@ -73,13 +58,13 @@ window.EditorPackage = (() => {
     return id + ':' + Array.from(digest,b=>b.toString(16).padStart(2,'0')).join('');
   }
   async function unlock(bytes,password) {
-    if (!isPaid(decode(bytes.slice(0,8))) || !password.trim()) throw Error('Invalid password');
+    if (decode(bytes.slice(0,8))!==paid || !password.trim()) throw Error('Invalid password');
     const secret = await key(password,bytes.slice(8,24));
     const html = await unlockWithKey(bytes,secret);
     return {html,secret};
   }
   async function unlockWithKey(bytes,secret) {
-    return payload(await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.slice(24,36)},secret,bytes.slice(36)),decode(bytes.slice(0,8)));
+    return decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.slice(24,36)},secret,bytes.slice(36)));
   }
   return {pack,unpack,unlock,unlockWithKey,accessId,accessStore};
 })();
