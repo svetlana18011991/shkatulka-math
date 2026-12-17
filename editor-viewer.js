@@ -93,6 +93,22 @@ window.openSiteEditor = async (item, navigation = {}) => {
     if (/\/editor-files\/editor-paid-[a-f0-9-]+\.bin$/i.test(url.pathname)) {
       try { packageCache = await caches.open('site-editor-encrypted-parts-v1'); } catch {}
     }
+    const paidPath = /\/editor-files\/editor-paid-[a-f0-9-]+\.bin$/i.test(url.pathname);
+    if (paidPath) {
+      form.hidden = false;
+      input.focus();
+      status.textContent = 'Загружаем редактор… Можно уже ввести пароль.';
+      if (typeof item.buyLink === 'string' && /^https:\/\//i.test(item.buyLink.trim())) {
+        payment.querySelector('a').href = item.buyLink.trim();
+        payment.hidden = false;
+      }
+    }
+    let pendingSubmit = false;
+    form.onsubmit = event => {
+      event.preventDefault();
+      pendingSubmit = true;
+      status.textContent = 'Пароль принят для проверки после загрузки.';
+    };
     const response = await fetch(url,{signal:abort.signal,redirect:'error'});
     if (!response.ok) throw Error();
     let bytes = await response.arrayBuffer();
@@ -161,6 +177,7 @@ window.openSiteEditor = async (item, navigation = {}) => {
       if (loaded !== manifest.size) throw Error('Incomplete package');
       bytes = assembled.buffer;
     }
+    status.textContent = 'Подготавливаем редактор…';
     const html = await EditorPackage.unpack(bytes);
     if (!box.open) return;
     if (html !== null) return display(html);
@@ -215,6 +232,7 @@ window.openSiteEditor = async (item, navigation = {}) => {
         input.select();
       } finally { button.disabled = false; }
     };
+    if (pendingSubmit && input.value && box.open) form.requestSubmit();
   } catch {
     status.textContent = 'Не удалось загрузить редактор. Обновите страницу или попробуйте позже.';
   }
