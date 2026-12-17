@@ -14,13 +14,13 @@
       if (paid && !secret) return setMessage('Укажите пароль доступа.');
       setBusy(true);
       try {
-        const bundle = await EditorPackage.pack(file, secret);
+        const bundle = await EditorLazy.pack(file, secret) || await EditorPackage.pack(file, secret);
         const path = await addFile(bundle);
         onChange(path);
         setLink('');
         input.current.value = '';
         if (password.current) password.current.value = '';
-        setMessage('Файл прикреплён. Теперь сохраните карточку вверху страницы.');
+        setMessage('Файл прикреплён ('+(bundle.size/1048576).toFixed(1)+' МБ). Теперь сохраните карточку вверху страницы.');
       } catch (error) { setMessage('Файл не прикреплён. ' + error.message); }
       finally { setBusy(false); }
     }
