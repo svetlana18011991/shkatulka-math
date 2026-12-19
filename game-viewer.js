@@ -5,31 +5,106 @@
   const MAX = 91 * 1024 * 1024;
   const decoder = new TextDecoder();
   const valid = value => /^\/?game-files\/game-free-[a-f0-9-]+\.bin$/i.test(String(value || '').trim());
-  async function getBytes(url, signal) {
+  // Package URLs are immutable UUIDs; never cache product data or paid editors.
+  const cachePrefix = 'site-public-game-v2:';
+  async function gameCache(path) {
+    try {
+      if (!window.caches) return null;
+      const name = cachePrefix + path.replace(/^\//,'');
+      const cache = await caches.open(name);
+      const old = (await caches.keys()).filter(k=>k.startsWith(cachePrefix)&&k!==name);
+      // Bound the number of large games saved on this device.
+      for (const key of old.slice(0,Math.max(0,old.length-3))) await caches.delete(key);
+      return cache;
+    } catch { return null; }
+  }
+  async function getBytes(url, signal, cache, expected, onProgress) {
+    if (signal.aborted) throw Error('Cancelled');
+    if (cache) {
+      try {
+        const saved = await cache.match(url.href);
+        if (saved) {
+          const bytes = new Uint8Array(await saved.arrayBuffer());
+          if (bytes.length && bytes.length <= MAX && (!expected || bytes.length===expected)) {
+            onProgress?.(bytes.length);
+            return bytes;
+          }
+          await cache.delete(url.href);
+        }
+      } catch {}
+    }
     const controller = new AbortController();
     const cancel = () => controller.abort();
     signal.addEventListener('abort',cancel,{once:true});
     if (signal.aborted) cancel();
-    const timer = setTimeout(cancel,45000);
+    let timer;
+    function pulse(){clearTimeout(timer);timer=setTimeout(cancel,45000);}
+    pulse();
     try {
-      const response = await fetch(url,{signal:controller.signal,redirect:'error'});
+      const response = await fetch(url,{signal:controller.signal,redirect:'error',priority:'high'});
       if (!response.ok) throw Error('HTTP '+response.status);
-      return new Uint8Array(await response.arrayBuffer());
+      let bytes;
+      if (response.body && expected) {
+        bytes = new Uint8Array(expected);
+        const reader = response.body.getReader();
+        let offset = 0;
+        try {
+          while (true) {
+            const {done,value} = await reader.read();
+            if (done) break;
+            pulse();
+            if (offset+value.length>expected) throw Error('Invalid game part');
+            bytes.set(value,offset); offset+=value.length;
+            onProgress?.(offset);
+          }
+          if (offset!==expected) throw Error('Incomplete game part');
+        } finally { reader.releaseLock(); }
+      } else {
+        bytes = new Uint8Array(await response.arrayBuffer());
+        onProgress?.(bytes.length);
+      }
+      if (!bytes.length || bytes.length>MAX || (expected && bytes.length!==expected)) throw Error('Invalid game file size');
+      if (cache && !signal.aborted) {
+        // Do not block opening on a disk write.
+        cache.put(url.href,new Response(bytes,{headers:{'Content-Type':'application/octet-stream'}})).catch(()=>{});
+      }
+      return bytes;
     } finally {
       clearTimeout(timer);
       signal.removeEventListener('abort',cancel);
     }
   }
+  async function uncompress(bytes,signal) {
+    if (decoder.decode(bytes.subarray(0,8))!=='SMGZIP01') return bytes;
+    if (typeof DecompressionStream!=='function') throw Error('Для этой игры обновите браузер до актуальной версии.');
+    const reader = new Blob([bytes.subarray(8)]).stream().pipeThrough(new DecompressionStream('gzip')).getReader();
+    const chunks=[];let total=0;
+    try {
+      while (true) {
+        if (signal.aborted) throw Error('Cancelled');
+        const {done,value}=await reader.read();
+        if (done) break;
+        total+=value.length;
+        if (total>MAX) throw Error('Invalid decompressed size');
+        chunks.push(value);
+      }
+      const result=new Uint8Array(total);let offset=0;
+      for(const chunk of chunks){result.set(chunk,offset);offset+=chunk.length;}
+      return result;
+    } finally {await reader.cancel().catch(()=>{});reader.releaseLock();}
+  }
   async function load(path, signal, progress) {
     if (!valid(path)) throw Error('Invalid game path');
     const url = new URL('/'+path.trim().replace(/^\//,''),location.origin);
-    let bytes = await getBytes(url,signal);
+    const cache = await gameCache(path);
+    let bytes = await getBytes(url,signal,cache);
     if (decoder.decode(bytes.subarray(0,8)) === 'SMCHNK01') {
       const {size,count} = JSON.parse(decoder.decode(bytes.subarray(8)));
       if (!Number.isSafeInteger(size) || size < 9 || size > MAX ||
           count !== Math.ceil(size/CHUNK)) throw Error('Invalid manifest');
       const assembled = new Uint8Array(size);
       let next = 0, loaded = 0;
+      const partial = new Array(count).fill(0);
       const group = new AbortController();
       const cancel = () => group.abort();
       signal.addEventListener('abort',cancel,{once:true});
@@ -43,16 +118,18 @@
           let chunk;
           for (let attempt=0;attempt<2;attempt++) {
             try {
-              chunk = await getBytes(part,group.signal);
-              if (chunk.length !== expected) throw Error('Invalid game part');
+              chunk = await getBytes(part,group.signal,cache,expected,n=>{
+                partial[i]=n;
+                progress(Math.min(99,Math.floor(partial.reduce((a,b)=>a+b,0)/size*100)));
+              });
               break;
             } catch(error) {
+              partial[i]=0;
               if (attempt || group.signal.aborted) throw error;
             }
           }
           assembled.set(chunk,i*CHUNK);
           loaded += chunk.length;
-          progress(Math.round(loaded/size*100));
         }
       }
       try { await Promise.all(Array.from({length:Math.min(count,5)},worker)); }
@@ -61,9 +138,31 @@
       if (loaded !== size) throw Error('Incomplete game');
       bytes = assembled;
     }
-    if (bytes.length > MAX || decoder.decode(bytes.subarray(0,8)) !== 'SMFREE01')
+    const unpacked=await uncompress(bytes,signal);
+    if (unpacked.length > MAX || decoder.decode(unpacked.subarray(0,8)) !== 'SMFREE01')
       throw Error('Invalid game file');
-    return decoder.decode(bytes.subarray(8));
+    progress(100);
+    return decoder.decode(unpacked.subarray(8));
+  }
+
+  // One shared download per page: prefetch on intent, then continue it on Open.
+  let pending=null;
+  function acquire(path,progress) {
+    if(pending?.path===path&&!pending.controller.signal.aborted){
+      pending.progress=progress;
+      if(pending.percent!==null)progress?.(pending.percent);
+      return pending;
+    }
+    pending?.controller.abort();
+    const job={path,controller:new AbortController(),progress,percent:null,promise:null};
+    pending=job;
+    job.promise=load(path,job.controller.signal,n=>{job.percent=n;job.progress?.(n);});
+    job.promise.catch(()=>{if(pending===job)pending=null;});
+    return job;
+  }
+  function preload(path) {
+    if(!valid(path)||navigator.connection?.saveData||/^(slow-2g|2g)$/.test(navigator.connection?.effectiveType||''))return;
+    acquire(path,null);
   }
 
   function open(path,title) {
@@ -86,7 +185,7 @@
     const retry = dialog.querySelector('.site-game-retry');
     const full = dialog.querySelector('.site-game-full');
     const close = dialog.querySelector('.site-game-close');
-    let controller, frame;
+    let controller, frame, job;
     const previousOverflow = document.body.style.overflow;
     const previousFocus = document.activeElement;
     document.body.append(dialog);
@@ -102,6 +201,7 @@
     if (!dialog.requestFullscreen) full.hidden = true;
     dialog.addEventListener('close',() => {
       controller?.abort();
+      if (job && pending===job && job.percent!==100) {job.controller.abort();pending=null;}
       if (document.fullscreenElement === dialog) document.exitFullscreen().catch(()=>{});
       dialog.remove();
       document.body.style.overflow = previousOverflow;
@@ -122,7 +222,8 @@
       retry.hidden = true;
       status.textContent = 'Загружаем игру…';
       try {
-        const html = await load(path,signal,n=>{status.textContent='Загружаем игру… '+n+'%';});
+        job = acquire(path,n=>{if(!signal.aborted)status.textContent='Загружаем игру… '+n+'%';});
+        const html = await job.promise;
         if (!dialog.open || signal.aborted) return;
         status.textContent = 'Запускаем игру…';
         frame = document.createElement('iframe');
@@ -153,11 +254,11 @@
         frame.src = 'data:text/html;charset=utf-8,'+encodeURIComponent(source);
         dialog.append(frame);
       } catch(error) {
-        if (!signal.aborted) showError('Не удалось загрузить игру. Проверьте подключение и повторите попытку.');
+        if (!signal.aborted) {if (pending===job)pending=null;showError(error.message.startsWith('Для этой игры')?error.message:'Не удалось загрузить игру. Проверьте подключение и повторите попытку.');}
       }
     }
     retry.onclick = start;
     start();
   }
-  window.SiteGameViewer = {open};
+  window.SiteGameViewer = {open,preload};
 })();
