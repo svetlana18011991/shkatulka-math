@@ -82,11 +82,18 @@
       setBusy(true);
       try {
         const bundle = await EditorPackage.pack(file);
-        const packaged = new File([bundle],bundle.name.replace('editor-free-','game-free-'),{type:'application/octet-stream'});
+        let parts=[bundle], packedSize=bundle.size;
+        if(typeof CompressionStream==='function'){
+          try {
+            const gz=await new Response(bundle.stream().pipeThrough(new CompressionStream('gzip'))).blob();
+            if(gz.size+8<bundle.size){parts=['SMGZIP01',gz];packedSize=gz.size+8;}
+          } catch { /* Older browsers can still upload the original format. */ }
+        }
+        const packaged = new File(parts,bundle.name.replace('editor-free-','game-free-'),{type:'application/octet-stream'});
         const path = await addFile(packaged);
         onChange(path);
         input.current.value = '';
-        setMessage('Игра прикреплена. Сохраните карточку вверху страницы.');
+        setMessage('Игра прикреплена. Размер для загрузки: '+(packedSize/1024/1024).toFixed(1)+' МБ. Сохраните карточку вверху страницы.');
       } catch(error) { setMessage('Не удалось прикрепить игру: '+error.message); }
       finally { setBusy(false); }
     }
