@@ -44,6 +44,17 @@
     return Boolean(String(product && product.downloadFile ? product.downloadFile : '').trim());
   }
 
+  function gameSource(product) {
+    if (isPaidProduct(product)) return null;
+    const file = String(product.gameFile || '').trim();
+    if (/^\/?game-files\/game-free-[a-f0-9-]+\.bin$/i.test(file)) return {file};
+    try {
+      const url = new URL(String(product.gameLink || '').trim());
+      if (['http:','https:'].includes(url.protocol)) return {url:url.href};
+    } catch {}
+    return null;
+  }
+
   function escapeHtml(text) {
     return String(text || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }
@@ -225,8 +236,9 @@
     const gallery = normalizeGallery(product);
     const isPaid = isPaidProduct(product);
     const hasDownload = hasFileForDownload(product);
-    const actionHref = isPaid ? (product.buyLink || '#') : (hasDownload ? product.downloadFile : '');
-    const actionText = isPaid ? 'Купить' : (hasDownload ? 'Скачать' : '');
+    const game = gameSource(product);
+    const actionHref = isPaid ? (product.buyLink || '#') : (game?.url || (!game && hasDownload ? product.downloadFile : ''));
+    const actionText = isPaid ? 'Купить' : (game ? 'Открыть игру' : (hasDownload ? 'Скачать' : ''));
     const inside = Array.isArray(product.inside) ? product.inside : [];
     const related = findRelatedProducts(product, products || [], 3);
 
@@ -261,7 +273,8 @@
 
           <div class="product-page-bottom">
             <div class="product-page-price">${isPaid ? product.price + ' ₽' : 'Бесплатно'}</div>
-            ${actionHref ? `<a class="btn btn-primary product-page-action" href="${actionHref}" target="_blank" rel="noopener">${actionText}</a>` : ''}
+            ${game?.file ? '<button id="play" type="button" class="btn btn-primary product-page-action">Открыть игру</button>' : actionHref ? `<a ${game ? 'id="play"' : ''} class="btn btn-primary product-page-action" href="${escapeHtml(actionHref)}" target="_blank" rel="noopener">${actionText}</a>` : ''}
+            ${game && hasDownload ? `<a class="btn btn-outline product-page-download" href="${escapeHtml(product.downloadFile)}" target="_blank" rel="noopener">Скачать материал</a>` : ''}
           </div>
         </div>
       </article>
@@ -298,11 +311,18 @@
     const productPageAction = root.querySelector('.product-page-action');
     if (productPageAction) {
       productPageAction.addEventListener('click', () => {
-        trackProductEventOnPage(isPaid ? 'product_buy_click' : 'product_download_click', product, {
+        trackProductEventOnPage(isPaid ? 'product_buy_click' : game ? 'product_game_open' : 'product_download_click', product, {
           location: 'product_page'
         });
+        if (game?.file) window.SiteGameViewer.open(game.file, product.title);
       });
+      if (game && location.hash === '#play') {
+        if (game.file) productPageAction.click();
+        else { productPageAction.scrollIntoView({block:'center'}); productPageAction.focus({preventScroll:true}); }
+      }
     }
+    root.querySelector('.product-page-download')?.addEventListener('click', () =>
+      trackProductEventOnPage('product_download_click', product, {location:'product_page'}));
 
     const mainImg = document.getElementById('productPageMainImg');
     if (mainImg) {
