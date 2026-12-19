@@ -1,6 +1,9 @@
 // ===========================
 // ГЛОБАЛЬНЫЕ ФУНКЦИИ И ПЕРЕМЕННЫЕ
 // ===========================
+function isCatalogVisible(product) {
+  return !!product && !String(product.catalogAccess || '').startsWith('link:');
+}
 let allProducts = [];
 let currentProducts = [];
 let activeCatalogFilter = 'all';
@@ -211,7 +214,7 @@ async function loadProducts() {
     // ЖЕЛЕЗНАЯ ПРОВЕРКА ДЛЯ SVELTIA CMS: вытаскиваем массив из ключа items
     const products = data.items || (Array.isArray(data) ? data : []);
 
-    const normalizedProducts = products.map((product, index) => Object.assign({}, product, { _shktOriginalIndex: index }));
+    const normalizedProducts = products.map((product, index) => Object.assign({}, product, { _shktOriginalIndex: index })).filter(isCatalogVisible);
 
     allProducts = normalizedProducts;
     currentProducts = normalizedProducts;
@@ -769,7 +772,7 @@ function initAnimatedCounters() {
       const r = await fetch('products.json?t=' + new Date().getTime());
       const data = await r.json();
       // Вытягиваем массив, независимо от того, как сохранила Sveltia
-      cache = data.items || (Array.isArray(data) ? data : []); 
+      cache = (data.items || (Array.isArray(data) ? data : [])).filter(isCatalogVisible); 
     } catch (e) {
       cache = [];
     }

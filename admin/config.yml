@@ -21,6 +21,7 @@ collections:
             summary: '{{fields.title}}'
             fields:
               - { label: "Название", name: "title", widget: "string" }
+              - { label: "Доступ к материалу", name: "catalogAccess", widget: "catalog-visibility", default: "public", required: false, hint: "Публичный — в каталоге и поиске сайта. Только по ссылке — карточка скрыта из каталога, скопируйте личную ссылку. Для игры без оплаты укажите цену 0." }
               - { label: "Категория / Класс", name: "grade", widget: "select", multiple: true, options: ["5", "6", "7", "8", "9", "10", "11", "oge", "ege", "free"] }
               - { label: "Цена (0 если бесплатно)", name: "price", widget: "number", value_type: "int" }
               - { label: "Описание карточки (краткое)", name: "description", widget: "text", required: false }

@@ -99,12 +99,39 @@
     }
     return h('div',{style:{display:'grid',gap:'10px',padding:'14px',border:'1px solid #99889966',borderRadius:'12px'}},
       value && h('strong',null,'HTML-игра прикреплена'),
-      h('small',null,'Загрузите готовую автономную игру, не исходный редактор. Игра будет публичной, но без кнопки скачивания исходника. Максимум 90 МБ.'),
+      h('small',null,'Загрузите готовую автономную игру, не исходный редактор. Видимость карточки выбирается в поле «Доступ к материалу». Исходник игры не предлагается для скачивания. Максимум 90 МБ.'),
       h('input',{type:'file',ref:input,accept:'.html,.htm',disabled:busy,onChange:()=>setMessage('')}),
       button(busy?'Подготовка…':'Прикрепить HTML-игру',attach),
       value && button('Убрать игру из карточки',()=>{onChange('');setMessage('');}),
       h('div',{role:'status'},message));
   }
   CMS.registerFieldType('game-html', GameUpload);
+
+  function CatalogVisibility({value,onChange}) {
+    const raw = typeof value === 'string' ? value : 'public';
+    const isLink = raw.startsWith('link:');
+    const previousKey = /^(?:link|public):([a-f0-9-]{36})$/i.exec(raw)?.[1] || '';
+    const [message,setMessage] = useState('');
+    const url = previousKey ? new URL('../link-material.html?key='+encodeURIComponent(previousKey),location.href).href : '';
+    function toggle(mode) {
+      if(mode==='link') {
+        const key=previousKey || crypto.randomUUID();
+        onChange('link:'+key);
+      } else onChange(previousKey?'public:'+previousKey:'public');
+      setMessage('');
+    }
+    const buttonStyle={padding:'9px 14px',borderRadius:'8px',border:'1px solid #977585',cursor:'pointer'};
+    return h('div',{style:{display:'grid',gap:'10px',padding:'14px',border:'1px solid #99889966',borderRadius:'12px'}},
+      h('label',null,'Видимость в каталоге ',
+        h('select',{value:isLink?'link':'public',onChange:e=>toggle(e.target.value)},
+          h('option',{value:'public'},'Публичный — в каталоге'),
+          h('option',{value:'link'},'Только по ссылке — скрыть из каталога'))),
+      h('small',null,isLink?'Материал не показывается в каталоге, на главной и в рекомендациях. Доступ без пароля; ссылку могут пересылать. Если подписчики должны открыть игру без оплаты, укажите цену 0.':'Материал виден в каталоге и поиске сайта.'),
+      isLink && url && h('label',null,'Ссылка для подписчиков (заработает после сохранения и публикации)',
+        h('input',{readOnly:true,value:url,onFocus:e=>e.target.select(),style:{width:'100%',padding:'8px'}})),
+      isLink && url && h('button',{type:'button',style:buttonStyle,onClick:async()=>{try{await navigator.clipboard.writeText(url);setMessage('Ссылка скопирована. Сохраните карточку перед выдачей.');}catch{setMessage('Выделите ссылку и скопируйте вручную.');}}},'Копировать ссылку'),
+      h('div',{role:'status'},message));
+  }
+  CMS.registerFieldType('catalog-visibility', CatalogVisibility);
   CMS.init();
 })();

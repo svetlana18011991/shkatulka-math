@@ -1,5 +1,11 @@
 
 (function () {
+  function isLinkOnly(product) {
+    return String(product?.catalogAccess || '').startsWith('link:');
+  }
+  function shareKey(product) {
+    return /^(?:link|public):([a-f0-9-]{36})$/i.exec(String(product?.catalogAccess || ''))?.[1] || '';
+  }
   function slugify(text) {
     const map = {'а':'a','б':'b','в':'v','г':'g','д':'d','е':'e','ё':'e','ж':'zh','з':'z','и':'i','й':'y','к':'k','л':'l','м':'m','н':'n','о':'o','п':'p','р':'r','с':'s','т':'t','у':'u','ф':'f','х':'h','ц':'c','ч':'ch','ш':'sh','щ':'sch','ъ':'','ы':'y','ь':'','э':'e','ю':'yu','я':'ya'};
     let slug = String(text || 'material').trim().toLowerCase().split('').map(ch => map[ch] !== undefined ? map[ch] : ch).join('');
@@ -104,7 +110,7 @@
     const currentWords = textWords(product.title || '');
 
     const candidates = (products || [])
-      .filter(item => item && slugify(item.title || '') !== currentSlug)
+      .filter(item => item && !isLinkOnly(item) && slugify(item.title || '') !== currentSlug)
       .map((item, originalIndex) => {
         const itemTags = normalizeList(item.tags);
         const itemGrades = normalizeList(item.grade);
@@ -142,6 +148,13 @@
     const title = product.title || 'Материал';
     document.title = title + ' — Шкатулка математических интерактивов';
 
+    if (isLinkOnly(product) || location.pathname.endsWith('/link-material.html')) {
+      let robots = document.querySelector('meta[name="robots"]');
+      if (!robots) { robots = document.createElement('meta'); robots.name = 'robots'; document.head.appendChild(robots); }
+      robots.content = 'noindex, nofollow, noarchive';
+      document.querySelector('link[rel="canonical"]')?.remove();
+      return;
+    }
     let meta = document.querySelector('meta[name="description"]');
     if (!meta) {
       meta = document.createElement('meta');
@@ -240,7 +253,7 @@
     const actionHref = isPaid ? (product.buyLink || '#') : (game?.url || (!game && hasDownload ? product.downloadFile : ''));
     const actionText = isPaid ? 'Купить' : (game ? 'Открыть игру' : (hasDownload ? 'Скачать' : ''));
     const inside = Array.isArray(product.inside) ? product.inside : [];
-    const related = findRelatedProducts(product, products || [], 3);
+    const related = isLinkOnly(product) ? [] : findRelatedProducts(product, products || [], 3);
 
     root.innerHTML = `
       <article class="product-page-card">
@@ -357,6 +370,8 @@
     const params = new URLSearchParams(location.search);
     const id = params.get('id') || '';
     const indexParam = params.get('index');
+    const key = params.get('key');
+    const linkPage = location.pathname.endsWith('/link-material.html');
 
     try {
       const response = await fetch('products.json?t=' + Date.now());
@@ -365,6 +380,12 @@
       const products = rawProducts.map((p, i) => Object.assign({}, p, { _shktOriginalIndex: i }));
 
       let product = null;
+      if (linkPage) {
+        if (key && /^[a-f0-9-]{36}$/i.test(key)) product = products.find(p => shareKey(p) === key);
+        if (product) render(product, products);
+        else renderNotFound();
+        return;
+      }
       if (indexParam !== null && /^\d+$/.test(indexParam)) {
         const candidate = products[Number(indexParam)];
         if (candidate && slugify(candidate.title) === id) product = candidate;
