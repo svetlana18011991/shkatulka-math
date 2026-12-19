@@ -239,6 +239,13 @@ function isPaidProduct(product) {
   return Number(product && product.price ? product.price : 0) > 0;
 }
 
+function hasGameForOpen(product) {
+  if (isPaidProduct(product)) return false;
+  const file = String(product.gameFile || '').trim();
+  if (/^\/?game-files\/game-free-[a-f0-9-]+\.bin$/i.test(file)) return true;
+  try { const url = new URL(String(product.gameLink || '').trim()); return ['http:','https:'].includes(url.protocol); } catch { return false; }
+}
+
 function hasGrade(product, gradeToCheck) {
   if (Array.isArray(product.grade)) {
     return product.grade.includes(gradeToCheck);
@@ -260,12 +267,15 @@ function renderHomePopularProducts(products) {
   grid.innerHTML = popular.map((p, index) => {
     const isPaid = isPaidProduct(p);
     const hasDownloadFile = hasFileForDownload(p);
+    const hasGame = hasGameForOpen(p);
     const dataGrade = Array.isArray(p.grade) ? p.grade.join(',') : p.grade;
     const productUrl = productPageUrl(p, index);
 
     const actionButton = isPaid
       ? `<a href="${p.buyLink || '#'}" target="_blank" class="card-buy-btn" rel="noopener" data-track-goal="product_buy_click" data-track-index="${index}">🛒 Купить</a>`
-      : hasDownloadFile
+      : hasGame
+        ? `<a href="${productUrl}#play" class="card-buy-btn card-view-btn" aria-label="Открыть игру">▶ Открыть</a>`
+        : hasDownloadFile
         ? `<a href="${p.downloadFile}" target="_blank" class="card-buy-btn card-download-btn" rel="noopener" data-track-goal="product_download_click" data-track-index="${index}">📥 Скачать</a>`
         : '';
 
@@ -282,7 +292,7 @@ function renderHomePopularProducts(products) {
           <h3 class="card-title card-title-simple"><a class="card-title-link" href="${productUrl}" data-track-goal="product_card_open_click" data-track-index="${index}">${p.title || ''}</a></h3>
           <div class="card-footer card-footer-simple">
             <span class="card-price">${isPaid ? p.price + ' ₽' : 'Бесплатно'}</span>
-            <div class="card-actions ${!isPaid ? 'card-actions-free' : ''} ${!isPaid && !hasDownloadFile ? 'card-actions-free-single' : ''}">
+            <div class="card-actions ${!isPaid ? 'card-actions-free' : ''} ${!isPaid && !hasDownloadFile && !hasGame ? 'card-actions-free-single' : ''}">
               <a href="${productUrl}" class="card-details-btn" data-track-goal="product_detail_click" data-track-index="${index}">Подробнее</a>
               ${actionButton}
             </div>
@@ -414,12 +424,15 @@ function renderProducts(products, hasSearch = false) {
   grid.innerHTML = products.map((p, index) => {
     const isPaid = isPaidProduct(p);
     const hasDownloadFile = hasFileForDownload(p);
+    const hasGame = hasGameForOpen(p);
     const dataGrade = Array.isArray(p.grade) ? p.grade.join(',') : p.grade;
     const productUrl = productPageUrl(p, index);
 
     const actionButton = isPaid
       ? `<a href="${p.buyLink || '#'}" target="_blank" class="card-buy-btn" rel="noopener">🛒 Купить</a>`
-      : hasDownloadFile
+      : hasGame
+        ? `<a href="${productUrl}#play" class="card-buy-btn card-view-btn" aria-label="Открыть игру">▶ Открыть</a>`
+        : hasDownloadFile
         ? `<a href="${p.downloadFile}" target="_blank" class="card-buy-btn card-download-btn" rel="noopener">📥 Скачать</a>`
         : '';
 
@@ -436,7 +449,7 @@ function renderProducts(products, hasSearch = false) {
           <h3 class="card-title card-title-simple"><a class="card-title-link" href="${productUrl}">${p.title || ''}</a></h3>
           <div class="card-footer card-footer-simple">
             <span class="card-price">${isPaid ? p.price + ' ₽' : 'Бесплатно'}</span>
-            <div class="card-actions ${!isPaid ? 'card-actions-free' : ''} ${!isPaid && !hasDownloadFile ? 'card-actions-free-single' : ''}">
+            <div class="card-actions ${!isPaid ? 'card-actions-free' : ''} ${!isPaid && !hasDownloadFile && !hasGame ? 'card-actions-free-single' : ''}">
               <a href="${productUrl}" class="card-details-btn">Подробнее</a>
               ${actionButton}
             </div>
