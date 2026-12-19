@@ -69,5 +69,35 @@
       value && button('Убрать файл из карточки',()=>{onChange('');setLink('');setMessage('');}));
   }
   CMS.registerFieldType('editor-html', EditorUpload);
+  function GameUpload({value,onChange,addFile}) {
+    const input = useRef(null);
+    const [busy,setBusy] = useState(false);
+    const [message,setMessage] = useState('');
+    const button = (text, action) => h('button',{type:'button',disabled:busy,onClick:action,
+      style:{padding:'9px 14px',borderRadius:'8px',border:'1px solid #977585',cursor:'pointer'}},text);
+    async function attach() {
+      const file = input.current.files[0];
+      if (!file) return setMessage('Сначала выберите автономный HTML-файл игры.');
+      if (file.size > 90*1024*1024) return setMessage('Файл больше 90 МБ. Уменьшите размер игры.');
+      setBusy(true);
+      try {
+        const bundle = await EditorPackage.pack(file);
+        const packaged = new File([bundle],bundle.name.replace('editor-free-','game-free-'),{type:'application/octet-stream'});
+        const path = await addFile(packaged);
+        onChange(path);
+        input.current.value = '';
+        setMessage('Игра прикреплена. Сохраните карточку вверху страницы.');
+      } catch(error) { setMessage('Не удалось прикрепить игру: '+error.message); }
+      finally { setBusy(false); }
+    }
+    return h('div',{style:{display:'grid',gap:'10px',padding:'14px',border:'1px solid #99889966',borderRadius:'12px'}},
+      value && h('strong',null,'HTML-игра прикреплена'),
+      h('small',null,'Загрузите готовую автономную игру, не исходный редактор. Игра будет публичной, но без кнопки скачивания исходника. Максимум 90 МБ.'),
+      h('input',{type:'file',ref:input,accept:'.html,.htm',disabled:busy,onChange:()=>setMessage('')}),
+      button(busy?'Подготовка…':'Прикрепить HTML-игру',attach),
+      value && button('Убрать игру из карточки',()=>{onChange('');setMessage('');}),
+      h('div',{role:'status'},message));
+  }
+  CMS.registerFieldType('game-html', GameUpload);
   CMS.init();
 })();
