@@ -171,10 +171,14 @@
     if (!document.getElementById('site-game-style')) {
       const css = document.createElement('style');
       css.id = 'site-game-style';
-      css.textContent = '.site-game-dialog{position:fixed;inset:0;width:100%;height:100%;height:100dvh;max-width:none;max-height:none;margin:0;padding:0;border:0;background:#fff;color:#40232b;overflow:hidden}.site-game-dialog[open]{display:flex;flex-direction:column}.site-game-dialog::backdrop{background:#24151dbe}.site-game-bar{flex:none;display:flex;align-items:center;gap:8px;padding:8px 14px;background:#75263b;color:white;min-height:48px;box-sizing:border-box}.site-game-bar strong{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.site-game-bar button,.site-game-retry{border:1px solid #ffffff50;border-radius:10px;padding:9px 13px;background:#ffffff20;color:white;font:inherit;cursor:pointer;white-space:nowrap}.site-game-bar button:focus-visible,.site-game-retry:focus-visible{outline:2px solid #e4b54e;outline-offset:2px}.site-game-frame{flex:1;min-height:0;width:100%;border:0;display:block}.site-game-message{flex:1;display:grid;place-content:center;text-align:center;padding:24px;gap:16px}.site-game-retry{background:#75263b;justify-self:center}.site-game-dialog [hidden]{display:none!important}@media(max-width:550px){.site-game-bar{padding:6px;gap:5px;font-size:12px}.site-game-bar button{padding:8px}}';
+      css.textContent = '.site-game-dialog{position:fixed;inset:0;width:100%;height:100%;height:100dvh;max-width:none;max-height:none;margin:0;padding:0;border:0;background:#fff;color:#40232b;overflow:hidden;z-index:2147483647;isolation:isolate;pointer-events:auto}.site-game-dialog[open]{display:flex;flex-direction:column}.site-game-dialog:fullscreen{width:100%;height:100%;background:#fff}.site-game-bar{position:relative;z-index:2;pointer-events:auto;flex:none;display:flex;align-items:center;gap:8px;padding:8px 14px;background:#75263b;color:white;min-height:48px;box-sizing:border-box}.site-game-bar strong{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.site-game-bar button,.site-game-retry{border:1px solid #ffffff50;border-radius:10px;padding:9px 13px;background:#ffffff20;color:white;font:inherit;cursor:pointer;white-space:nowrap}.site-game-bar button:focus-visible,.site-game-retry:focus-visible{outline:2px solid #e4b54e;outline-offset:2px}.site-game-frame{position:relative;z-index:0;flex:1;min-height:0;width:100%;border:0;display:block}.site-game-message{flex:1;display:grid;place-content:center;text-align:center;padding:24px;gap:16px}.site-game-retry{background:#75263b;justify-self:center}.site-game-dialog [hidden]{display:none!important}@media(max-width:550px){.site-game-bar{padding:6px;gap:5px;font-size:12px}.site-game-bar button{padding:8px}}';
       document.head.append(css);
     }
-    const dialog = document.createElement('dialog');
+    const dialog = document.createElement('div');
+    dialog.setAttribute('role','dialog');
+    dialog.setAttribute('aria-modal','true');
+    dialog.setAttribute('open','');
+    dialog.tabIndex = -1;
     dialog.className = 'site-game-dialog';
     dialog.setAttribute('aria-label',String(title || 'Игра'));
     dialog.innerHTML = '<div class="site-game-bar"><strong></strong><button type="button" class="site-game-full">На весь экран</button><button type="button" class="site-game-close">Закрыть ×</button></div><div class="site-game-message"><p role="status">Загружаем игру…</p><button class="site-game-retry" type="button" hidden>Повторить загрузку</button></div>';
@@ -188,27 +192,67 @@
     let controller, frame, job;
     const previousOverflow = document.body.style.overflow;
     const previousFocus = document.activeElement;
+    const siblings = Array.from(document.body.children).filter(el=>!el.inert);
     document.body.append(dialog);
-    dialog.showModal();
+    for(const el of siblings) el.inert = true;
     document.body.style.overflow = 'hidden';
-    close.onclick = () => dialog.close();
-    full.onclick = async () => {
-      try {
-        if (document.fullscreenElement) await document.exitFullscreen();
-        else await dialog.requestFullscreen();
-      } catch { /* The full-window dialog remains available. */ }
-    };
-    if (!dialog.requestFullscreen) full.hidden = true;
-    dialog.addEventListener('close',() => {
+    let closed = false;
+    const fullscreenElement = () => document.fullscreenElement || document.webkitFullscreenElement;
+    const requestFull = dialog.requestFullscreen || dialog.webkitRequestFullscreen;
+    const exitFull = document.exitFullscreen || document.webkitExitFullscreen;
+    function syncFullscreen() {
+      const active = fullscreenElement();
+      full.textContent = active && (active===dialog || dialog.contains(active))
+        ? 'Выйти из полного экрана' : 'На весь экран';
+      full.setAttribute('aria-pressed',String(!!active && (active===dialog || dialog.contains(active))));
+    }
+    function closeGame() {
+      if(closed)return;
+      closed=true;
+      dialog.removeAttribute('open');
       controller?.abort();
       if (job && pending===job && job.percent!==100) {job.controller.abort();pending=null;}
-      if (document.fullscreenElement === dialog) document.exitFullscreen().catch(()=>{});
+      if(job)job.progress=null;
+      const active=fullscreenElement();
+      if(active && (active===dialog || dialog.contains(active))) {
+        try { Promise.resolve(exitFull?.call(document)).catch(()=>{}); } catch {}
+      }
+      frame?.remove();
+      document.removeEventListener('keydown',onKey,true);
+      document.removeEventListener('fullscreenchange',syncFullscreen);
+      document.removeEventListener('webkitfullscreenchange',syncFullscreen);
       dialog.remove();
+      for(const el of siblings)el.inert=false;
       document.body.style.overflow = previousOverflow;
-      previousFocus?.focus?.();
-    },{once:true});
+      if(location.hash==='#play')history.replaceState(history.state,'',location.pathname+location.search);
+      previousFocus?.focus?.({preventScroll:true});
+    }
+    function onKey(event) {
+      if(event.key==='Escape' && !fullscreenElement()) {
+        event.preventDefault();
+        event.stopPropagation();
+        closeGame();
+      }
+    }
+    close.addEventListener('click',closeGame);
+    full.addEventListener('click',async () => {
+      try {
+        if (fullscreenElement()) await exitFull.call(document);
+        else if(requestFull) await requestFull.call(dialog);
+        syncFullscreen();
+      } catch {
+        full.title='Браузер не разрешил полноэкранный режим. Попробуйте F11 на компьютере.';
+        full.textContent='Полный экран (F11)';
+      }
+    });
+    if(!requestFull || !exitFull)full.hidden=true;
+    document.addEventListener('keydown',onKey,true);
+    document.addEventListener('fullscreenchange',syncFullscreen);
+    document.addEventListener('webkitfullscreenchange',syncFullscreen);
+    syncFullscreen();
+    close.focus({preventScroll:true});
     function showError(text) {
-      if (!dialog.open) return;
+      if (!dialog.hasAttribute('open')) return;
       frame?.remove();
       frame = null;
       message.hidden = false;
@@ -224,7 +268,7 @@
       try {
         job = acquire(path,n=>{if(!signal.aborted)status.textContent='Загружаем игру… '+n+'%';});
         const html = await job.promise;
-        if (!dialog.open || signal.aborted) return;
+        if (!dialog.hasAttribute('open') || signal.aborted) return;
         status.textContent = 'Запускаем игру…';
         frame = document.createElement('iframe');
         frame.className = 'site-game-frame';
@@ -243,7 +287,7 @@
         const receive = event => {
           if (event.source !== frame?.contentWindow || event.origin !== 'null' || event.data?.type !== marker+'-ready') return;
           cleanup();
-          if (!dialog.open || signal.aborted) return;
+          if (!dialog.hasAttribute('open') || signal.aborted) return;
           frame.contentWindow.postMessage({type:marker+'-html',html},'*');
           message.hidden = true;
           frame.hidden = false;
