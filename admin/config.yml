@@ -40,7 +40,9 @@ collections:
                   - { label: "Подпись к видео", name: "title", widget: "string", required: false }
                   - { label: "Ссылка на видео", name: "url", widget: "string", required: false }
                   - { label: "Или загрузить видео с компьютера", name: "file", widget: "file", required: false, choose_url: false, accept: "video/mp4,video/webm,.mp4,.webm", media_folder: "/videos", public_folder: "/videos" }
-              - { label: "Файл для скачивания", name: "downloadFile", widget: "file", required: false }
+              - { label: "Открыть игру — внешняя ссылка", name: "gameLink", widget: "string", required: false, hint: "Для бесплатного материала: вставьте ссылку Genially или другого сайта (https://). На странице материала появится кнопка «Открыть игру»." }
+              - { label: "Открыть игру — загрузить HTML с компьютера", name: "gameFile", widget: "game-html", required: false, media_folder: "/game-files", public_folder: "/game-files", hint: "Для бесплатного материала: прикрепите автономный HTML и сохраните карточку. Если заполнены оба поля, откроется загруженная игра." }
+              - { label: "Файл для скачивания", name: "downloadFile", widget: "file", required: false, hint: "Только если вы хотите разрешить скачивание отдельного файла. Для запуска HTML используйте поле выше." }
               - { label: "Теги", name: "tags", widget: "list", required: false }
 
   - name: "game_editors"
