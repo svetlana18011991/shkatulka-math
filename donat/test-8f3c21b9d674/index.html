@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow, noarchive">
+<meta name="referrer" content="no-referrer">
+<title>Проверка доступа к материалу — Шкатулка математических интерактивов</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f8f6f2;color:#29263a;font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;min-height:100vh;display:grid;place-items:center;padding:24px}main{max-width:620px;width:100%;background:#fff;border:1px solid #e8dfd3;border-radius:22px;padding:clamp(24px,5vw,48px);box-shadow:0 12px 48px #46312412;text-align:center}.brand{font-size:.87rem;font-weight:600;letter-spacing:.04em;color:#8b2635;margin:0 0 24px}h1{font-family:Georgia,serif;font-size:clamp(26px,5vw,40px);line-height:1.15;margin:0 0 18px;font-weight:normal}p{line-height:1.6;margin:0 0 18px}form{background:#f8f6f2;border-radius:16px;padding:20px;margin-top:24px}.question{font-weight:600;font-size:1.15rem}label{display:block;font-size:.95rem;margin-bottom:8px}input{width:100%;max-width:170px;padding:12px;border:1px solid #aa9b91;border-radius:9px;font:inherit;text-align:center}button{border:0;border-radius:9px;background:#8b2635;color:white;font:inherit;font-weight:600;padding:12px 20px;cursor:pointer;margin:12px 0 0}output{display:block;min-height:1.5em;margin-top:14px;font-weight:600}small{display:block;color:#716b72;margin-top:20px}
+</style>
+</head>
+<body>
+<main>
+<p class="brand">Шкатулка математических интерактивов</p>
+<h1>Материал по ссылке</h1>
+<p>Страница открылась! Это пробный материал для проверки размещения интерактивов вне каталога.</p>
+<form id="test">
+<p class="question">Найдите 25% от 240.</p>
+<label for="answer">Введите ответ</label>
+<input id="answer" inputmode="decimal" autocomplete="off" required>
+<div><button type="submit">Проверить</button></div>
+<output id="result" aria-live="polite"></output>
+</form>
+<small>Светлана Быкова</small>
+</main>
+<script>
+document.getElementById('test').addEventListener('submit',function(e){e.preventDefault();const raw=document.getElementById('answer').value.trim().replace(',','.');const answer=Number(raw);document.getElementById('result').textContent=raw!==''&&Number.isFinite(answer)&&answer===60?'Верно!':'Попробуйте ещё раз.';});
+</script>
+</body>
+</html>
