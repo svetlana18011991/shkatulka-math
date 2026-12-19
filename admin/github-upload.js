@@ -86,7 +86,7 @@
       let contents = file.contents;
       const chunkBytes = 3 * 1024 * 1024;
       const chunkChars = chunkBytes / 3 * 4;
-      if (/^\/?editor-files\/editor-(?:paid|free)-[a-f0-9-]+\.bin$/i.test(file.path) && contents.length > chunkChars) {
+      if (/^\/?(?:editor-files\/editor-(?:paid|free)|game-files\/game-free)-[a-f0-9-]+\.bin$/i.test(file.path) && contents.length > chunkChars) {
         const size = Math.floor(contents.length / 4) * 3 - (contents.endsWith('==') ? 2 : contents.endsWith('=') ? 1 : 0);
         const count = Math.ceil(size / chunkBytes);
         for (let i=0; i<count; i++) {
