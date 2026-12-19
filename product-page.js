@@ -310,6 +310,17 @@
 
     const productPageAction = root.querySelector('.product-page-action');
     if (productPageAction) {
+      if (game?.file && location.hash!=='#play') {
+        const warm=()=>window.SiteGameViewer?.preload(game.file);
+        productPageAction.addEventListener('pointerenter',warm,{once:true});
+        productPageAction.addEventListener('focus',warm,{once:true});
+        // Only on a material page, and not across the whole catalogue.
+        if (!navigator.connection?.saveData && !/^(slow-2g|2g|3g)$/.test(navigator.connection?.effectiveType||'')) {
+          const schedule=()=>{if(document.visibilityState==='visible')warm();};
+          if ('requestIdleCallback' in window) requestIdleCallback(schedule,{timeout:1800});
+          else setTimeout(schedule,900);
+        }
+      }
       productPageAction.addEventListener('click', () => {
         trackProductEventOnPage(isPaid ? 'product_buy_click' : game ? 'product_game_open' : 'product_download_click', product, {
           location: 'product_page'
