@@ -144,33 +144,68 @@
     return result;
   }
 
-  function updateSeo(product) {
-    const title = product.title || 'Материал';
-    document.title = title + ' — Шкатулка математических интерактивов';
+  function seoText(value) {
+    return String(value || '').replace(/\s+/g, ' ').trim();
+  }
 
-    if (isLinkOnly(product) || location.pathname.endsWith('/link-material.html')) {
-      let robots = document.querySelector('meta[name="robots"]');
-      if (!robots) { robots = document.createElement('meta'); robots.name = 'robots'; document.head.appendChild(robots); }
-      robots.content = 'noindex, nofollow, noarchive';
-      document.querySelector('link[rel="canonical"]')?.remove();
-      return;
-    }
-    let meta = document.querySelector('meta[name="description"]');
+  function setSeoMeta(name, value, attribute = 'name') {
+    let meta = document.querySelector('meta[' + attribute + '="' + name + '"]');
     if (!meta) {
       meta = document.createElement('meta');
-      meta.setAttribute('name', 'description');
+      meta.setAttribute(attribute, name);
       document.head.appendChild(meta);
     }
-    const desc = String(product.description || '').replace(/\s+/g, ' ').trim().slice(0, 165);
-    meta.setAttribute('content', desc || 'Готовый материал для урока математики из каталога Шкатулки математических интерактивов.');
+    meta.setAttribute('content', value);
+  }
 
+  function markNoindex() {
+    setSeoMeta('robots', 'noindex, nofollow, noarchive');
+    document.querySelector('link[rel="canonical"]')?.remove();
+  }
+
+  function updateSeo(product, products) {
+    const title = seoText(product.title) || 'Материал';
+    const brand = 'Шкатулка математических интерактивов';
+    document.title = title + ' — ' + brand;
+
+    // The share-link page must never be indexed, even when its product is public.
+    if (isLinkOnly(product) || location.pathname.endsWith('/link-material.html')) {
+      markNoindex();
+      return;
+    }
+
+    const customTitle = seoText(product.seoTitle);
+    document.title = customTitle || document.title;
+    const source = seoText(product.seoDescription) || seoText(product.description);
+    const short = source.length > 165 ? source.slice(0, 162).replace(/\s+\S*$/, '') + '…' : source;
+    const desc = short || 'Готовый материал для урока математики из каталога Шкатулки математических интерактивов.';
+    setSeoMeta('description', desc);
+
+    // Keep existing slug URLs canonical; disambiguate genuinely repeated titles.
+    const slug = slugify(product.title);
+    const repeated = (products || []).filter(p => slugify(p.title) === slug).length > 1;
+    const url = new URL('product.html', location.href);
+    url.searchParams.set('id', slug);
+    if (repeated && Number.isInteger(product._shktOriginalIndex)) {
+      url.searchParams.set('index', String(product._shktOriginalIndex));
+    }
     let canonical = document.querySelector('link[rel="canonical"]');
     if (!canonical) {
       canonical = document.createElement('link');
       canonical.setAttribute('rel', 'canonical');
       document.head.appendChild(canonical);
     }
-    canonical.setAttribute('href', location.origin + location.pathname + productPageUrl(product).replace('product.html', ''));
+    canonical.setAttribute('href', url.href);
+    setSeoMeta('og:title', document.title, 'property');
+    setSeoMeta('og:description', desc, 'property');
+    setSeoMeta('og:url', url.href, 'property');
+    setSeoMeta('og:type', 'website', 'property');
+    if (product.image) {
+      try {
+        const image = new URL(product.image, location.href);
+        if (['http:', 'https:'].includes(image.protocol)) setSeoMeta('og:image', image.href, 'property');
+      } catch {}
+    }
   }
 
   function renderRelatedCard(product) {
@@ -243,7 +278,7 @@
     const root = document.getElementById('productPageRoot');
     if (!root) return;
 
-    updateSeo(product);
+    updateSeo(product, products);
     trackProductEventOnPage('product_page_view', product, { location: 'product_page' });
 
     const gallery = normalizeGallery(product);
@@ -355,6 +390,7 @@
   }
 
   function renderNotFound() {
+    markNoindex();
     const root = document.getElementById('productPageRoot');
     if (!root) return;
     root.innerHTML = `

@@ -25,6 +25,8 @@ collections:
               - { label: "Категория / Класс", name: "grade", widget: "select", multiple: true, options: ["5", "6", "7", "8", "9", "10", "11", "oge", "ege", "free"] }
               - { label: "Цена (0 если бесплатно)", name: "price", widget: "number", value_type: "int" }
               - { label: "Описание карточки (краткое)", name: "description", widget: "text", required: false }
+              - { label: "SEO-заголовок (необязательно)", name: "seoTitle", widget: "string", required: false, hint: "Заголовок для Яндекса и Google. Желательно около 50–70 символов. Если пусто — автоматически используется название материала. Для карточек только по ссылке индексация отключена." }
+              - { label: "SEO-описание (необязательно)", name: "seoDescription", widget: "text", required: false, hint: "Краткое описание для поисковой выдачи, ориентир 120–165 символов. Если пусто — берётся начало обычного описания. На самой карточке этот текст не отображается." }
               - { label: "Что внутри (список для модалки)", name: "inside", widget: "list", required: false }
               - { label: "Ссылка на оплату", name: "buyLink", widget: "string", required: false }
               - { label: "Главное фото", name: "image", widget: "image", required: false }
