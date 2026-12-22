@@ -99,7 +99,7 @@ function githubMock({ head = EXPECTED, failBlobPath, raceAfterCommit = false, ne
     if (method === 'POST' && url.pathname === `${ROOT}/git/blobs`) {
       assert.equal(body.encoding, 'base64');
       const sourcePath = additionsByContents.get(body.content);
-      if (sourcePath === failBlobPath) {
+      if (failBlobPath && sourcePath === failBlobPath) {
         if (networkFailure) throw new TypeError('Failed to fetch');
         return json({ message: 'The upload was rejected' }, 422);
       }
@@ -248,4 +248,26 @@ test('small requests and unrelated operations pass through without rewriting', a
     assert.equal(await fetch(fixture.url, options), nativeResponse, fixture.name);
     assert.equal(calls, 1, fixture.name);
   }
+});
+
+test('SEO sync plus large-media adapter publish catalog, assets and generated directory atomically', async () => {
+  const mock=githubMock();
+  const generator=require('../catalog-seo-data.js');
+  const expected=generator.generateFiles(JSON.parse(productBytes.toString('utf8')).items);
+  const wrapped=install(async (url,options)=>{
+    if(url===API+'/graphql'&&JSON.parse(options.body).query.startsWith('query(')){
+      return new Response(JSON.stringify({data:{repository:{sitemap:null,materials:null}}}),{status:200});
+    }
+    return mock.fetch(url,options);
+  });
+  const window={fetch:wrapped,ShkatulkaCatalogSeo:generator,crypto:crypto.webcrypto};
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'..','admin','catalog-seo-sync.js'),'utf8'),{window,TextEncoder,TextDecoder,atob,btoa,Response,Headers});
+  const response=await window.fetch(API+'/graphql',requestOptions(payload()));
+  assert.equal((await response.json()).errors,undefined);
+  assert.equal(mock.state.updated,true);
+  const tree=mock.state.calls.find(call=>call.url.pathname===ROOT+'/git/trees').body.tree;
+  const entries=new Map(tree.map(entry=>[entry.path,entry.sha]));
+  assert.equal(entries.get('products.json'),gitBlobSha(productBytes));
+  assert.equal(entries.get('videos/review.mp4'),gitBlobSha(videoBytes));
+  for (const [file,content] of Object.entries(expected)) assert.equal(entries.get(file),gitBlobSha(Buffer.from(content)));
 });
