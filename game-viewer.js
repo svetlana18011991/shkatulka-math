@@ -4,6 +4,7 @@
   const CHUNK = 3 * 1024 * 1024;
   const MAX = 91 * 1024 * 1024;
   const decoder = new TextDecoder();
+  const encoder = new TextEncoder();
   const valid = value => /^\/?game-files\/game-free-[a-f0-9-]+\.bin$/i.test(String(value || '').trim());
   // Package URLs are immutable UUIDs; never cache product data or paid editors.
   const cachePrefix = 'site-public-game-v2:';
@@ -12,9 +13,11 @@
       if (!window.caches) return null;
       const name = cachePrefix + path.replace(/^\//,'');
       const cache = await caches.open(name);
-      const old = (await caches.keys()).filter(k=>k.startsWith(cachePrefix)&&k!==name);
-      // Bound the number of large games saved on this device.
-      for (const key of old.slice(0,Math.max(0,old.length-3))) await caches.delete(key);
+      // Cache maintenance must not delay a first visit.
+      caches.keys().then(keys=>{
+        const old=keys.filter(k=>k.startsWith(cachePrefix)&&k!==name);
+        return Promise.all(old.slice(0,Math.max(0,old.length-3)).map(key=>caches.delete(key)));
+      }).catch(()=>{});
       return cache;
     } catch { return null; }
   }
@@ -26,7 +29,7 @@
         if (saved) {
           const bytes = new Uint8Array(await saved.arrayBuffer());
           if (bytes.length && bytes.length <= MAX && (!expected || bytes.length===expected)) {
-            onProgress?.(bytes.length);
+            onProgress?.(bytes.length,bytes.length,decoder.decode(bytes.subarray(0,8)));
             return bytes;
           }
           await cache.delete(url.href);
@@ -44,8 +47,16 @@
       const response = await fetch(url,{signal:controller.signal,redirect:'error',priority:'high'});
       if (!response.ok) throw Error('HTTP '+response.status);
       let bytes;
-      if (response.body && expected) {
-        bytes = new Uint8Array(expected);
+      if (response.body) {
+        // The GitHub Pages response may itself be HTTP-compressed. Only use
+        // Content-Length for progress when it describes the delivered bytes.
+        const length=Number(response.headers.get('content-length'));
+        const encoding=response.headers.get('content-encoding');
+        const total=expected || ((!encoding || encoding==='identity') && Number.isSafeInteger(length) && length>0 ? length : 0);
+        if(total>MAX) throw Error('Invalid game file size');
+        const chunks=[];
+        const head=new Uint8Array(8);
+        if(expected) bytes=new Uint8Array(expected);
         const reader = response.body.getReader();
         let offset = 0;
         try {
@@ -53,15 +64,18 @@
             const {done,value} = await reader.read();
             if (done) break;
             pulse();
-            if (offset+value.length>expected) throw Error('Invalid game part');
-            bytes.set(value,offset); offset+=value.length;
-            onProgress?.(offset);
+            if (offset+value.length>MAX || (expected && offset+value.length>expected)) throw Error('Invalid game part');
+            if(offset<8)head.set(value.subarray(0,8-offset),offset);
+            if(expected)bytes.set(value,offset);else chunks.push(value);
+            offset+=value.length;
+            onProgress?.(offset,total,offset>=8?decoder.decode(head):'');
           }
-          if (offset!==expected) throw Error('Incomplete game part');
+          if (expected && offset!==expected) throw Error('Incomplete game part');
+          if(!expected){bytes=new Uint8Array(offset);let pos=0;for(const chunk of chunks){bytes.set(chunk,pos);pos+=chunk.length;}}
         } finally { reader.releaseLock(); }
       } else {
         bytes = new Uint8Array(await response.arrayBuffer());
-        onProgress?.(bytes.length);
+        onProgress?.(bytes.length,bytes.length,decoder.decode(bytes.subarray(0,8)));
       }
       if (!bytes.length || bytes.length>MAX || (expected && bytes.length!==expected)) throw Error('Invalid game file size');
       if (cache && !signal.aborted) {
@@ -97,7 +111,15 @@
     if (!valid(path)) throw Error('Invalid game path');
     const url = new URL('/'+path.trim().replace(/^\//,''),location.origin);
     const cache = await gameCache(path);
-    let bytes = await getBytes(url,signal,cache);
+    let bytes;
+    for(let attempt=0;attempt<2;attempt++){
+      try{
+        bytes=await getBytes(url,signal,cache,undefined,(n,total,kind)=>{
+          if(total && kind && kind!=='SMCHNK01')progress(Math.min(99,Math.floor(n/total*100)));
+        });
+        break;
+      }catch(error){if(attempt || signal.aborted)throw error;}
+    }
     if (decoder.decode(bytes.subarray(0,8)) === 'SMCHNK01') {
       const {size,count} = JSON.parse(decoder.decode(bytes.subarray(8)));
       if (!Number.isSafeInteger(size) || size < 9 || size > MAX ||
@@ -171,7 +193,7 @@
     if (!document.getElementById('site-game-style')) {
       const css = document.createElement('style');
       css.id = 'site-game-style';
-      css.textContent = '.site-game-dialog{position:fixed;inset:0;width:100%;height:100%;height:100dvh;max-width:none;max-height:none;margin:0;padding:0;border:0;background:#fff;color:#40232b;overflow:hidden;z-index:2147483647;isolation:isolate;pointer-events:auto}.site-game-dialog[open]{display:flex;flex-direction:column}.site-game-dialog:fullscreen{width:100%;height:100%;background:#fff}.site-game-bar{position:relative;z-index:2;pointer-events:auto;flex:none;display:flex;align-items:center;gap:8px;padding:8px 14px;background:#75263b;color:white;min-height:48px;box-sizing:border-box}.site-game-bar strong{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.site-game-bar button,.site-game-retry{border:1px solid #ffffff50;border-radius:10px;padding:9px 13px;background:#ffffff20;color:white;font:inherit;cursor:pointer;white-space:nowrap}.site-game-bar button:focus-visible,.site-game-retry:focus-visible{outline:2px solid #e4b54e;outline-offset:2px}.site-game-frame{position:relative;z-index:0;flex:1;min-height:0;width:100%;border:0;display:block}.site-game-message{flex:1;display:grid;place-content:center;text-align:center;padding:24px;gap:16px}.site-game-retry{background:#75263b;justify-self:center}.site-game-dialog [hidden]{display:none!important}@media(max-width:550px){.site-game-bar{padding:6px;gap:5px;font-size:12px}.site-game-bar button{padding:8px}}';
+      css.textContent = '.site-game-dialog{position:fixed;inset:0;width:100%;height:100%;height:100dvh;max-width:none;max-height:none;margin:0;padding:0;border:0;background:#fff;color:#40232b;overflow:hidden;z-index:2147483647;isolation:isolate;pointer-events:auto}.site-game-dialog[open]{display:flex;flex-direction:column}.site-game-dialog:fullscreen{width:100%;height:100%;background:#fff}.site-game-bar{position:relative;z-index:2;pointer-events:auto;flex:none;display:flex;align-items:center;gap:8px;padding:8px 14px;background:#75263b;color:white;min-height:48px;box-sizing:border-box}.site-game-bar strong{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.site-game-bar button,.site-game-retry{border:1px solid #ffffff50;border-radius:10px;padding:9px 13px;background:#ffffff20;color:white;font:inherit;cursor:pointer;white-space:nowrap}.site-game-bar button:focus-visible,.site-game-retry:focus-visible{outline:2px solid #e4b54e;outline-offset:2px}.site-game-stage{position:relative;flex:1;min-height:0;display:flex}.site-game-frame{position:relative;z-index:0;flex:1;min-height:0;width:100%;border:0;display:block}.site-game-message{position:absolute;inset:0;z-index:1;background:#fff;display:grid;place-content:center;text-align:center;padding:24px;gap:16px}.site-game-retry{background:#75263b;justify-self:center}.site-game-dialog [hidden]{display:none!important}@media(max-width:550px){.site-game-bar{padding:6px;gap:5px;font-size:12px}.site-game-bar button{padding:8px}}';
       document.head.append(css);
     }
     const dialog = document.createElement('div');
@@ -181,15 +203,20 @@
     dialog.tabIndex = -1;
     dialog.className = 'site-game-dialog';
     dialog.setAttribute('aria-label',String(title || 'Игра'));
-    dialog.innerHTML = '<div class="site-game-bar"><strong></strong><button type="button" class="site-game-full">На весь экран</button><button type="button" class="site-game-close">Закрыть ×</button></div><div class="site-game-message"><p role="status">Загружаем игру…</p><button class="site-game-retry" type="button" hidden>Повторить загрузку</button></div>';
+    dialog.innerHTML = '<div class="site-game-bar"><strong></strong><button type="button" class="site-game-full">На весь экран</button><button type="button" class="site-game-close">Закрыть ×</button></div><div class="site-game-stage"><div class="site-game-message"><p role="status">Загружаем игру…</p><button class="site-game-retry" type="button" hidden>Повторить загрузку</button></div></div>';
     const heading = dialog.querySelector('strong');
     heading.textContent = title || 'Игра';
+    const stage = dialog.querySelector('.site-game-stage');
     const message = dialog.querySelector('.site-game-message');
     const status = message.querySelector('[role=status]');
     const retry = dialog.querySelector('.site-game-retry');
     const full = dialog.querySelector('.site-game-full');
     const close = dialog.querySelector('.site-game-close');
-    let controller, frame, job;
+    let controller, frame, frameUrl, job;
+    function disposeFrame(){
+      frame?.remove();frame=null;
+      if(frameUrl){URL.revokeObjectURL(frameUrl);frameUrl=null;}
+    }
     const previousOverflow = document.body.style.overflow;
     const previousFocus = document.activeElement;
     const siblings = Array.from(document.body.children).filter(el=>!el.inert);
@@ -217,7 +244,7 @@
       if(active && (active===dialog || dialog.contains(active))) {
         try { Promise.resolve(exitFull?.call(document)).catch(()=>{}); } catch {}
       }
-      frame?.remove();
+      disposeFrame();
       document.removeEventListener('keydown',onKey,true);
       document.removeEventListener('fullscreenchange',syncFullscreen);
       document.removeEventListener('webkitfullscreenchange',syncFullscreen);
@@ -253,52 +280,102 @@
     close.focus({preventScroll:true});
     function showError(text) {
       if (!dialog.hasAttribute('open')) return;
-      frame?.remove();
-      frame = null;
+      disposeFrame();
       message.hidden = false;
       status.textContent = text;
       retry.hidden = false;
     }
+    function makeDocument(html,marker){
+      // Acknowledge actual execution in the sandbox, not an empty bootstrap.
+      // Keep the original doctype and do not expose the site origin.
+      const script='<script>'+ 
+        'document.addEventListener("contextmenu",function(e){e.preventDefault();});'+
+        'document.addEventListener("keydown",function(e){if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="s")e.preventDefault();});'+
+        'parent.postMessage({type:"'+marker+'"},"*");'+ '<'+'/script>';
+      const prefix=/^(?:\uFEFF)?\s*<!doctype[^>]*>/i.exec(html);
+      return prefix ? html.slice(0,prefix[0].length)+script+html.slice(prefix[0].length) : script+html;
+    }
+    function asDataURL(html){
+      const bytes=encoder.encode(html),parts=[];
+      // Chunks are multiples of three, so base64 concatenates correctly.
+      for(let i=0;i<bytes.length;i+=49152)parts.push(btoa(String.fromCharCode(...bytes.subarray(i,i+49152))));
+      return 'data:text/html;charset=utf-8;base64,'+parts.join('');
+    }
+    function launch(html,mode,signal,timeout){
+      return new Promise((resolve,reject)=>{
+        disposeFrame();
+        if(signal.aborted){reject(Error('Cancelled'));return;}
+        const marker='site-game-ready-'+Math.random().toString(36).slice(2);
+        const source=makeDocument(html,marker);
+        const current=document.createElement('iframe');
+        frame=current;
+        current.className='site-game-frame';
+        current.title=title||'Игра';
+        current.allow='fullscreen';
+        current.loading='eager';
+        // data: has its own opaque origin, preserving internal same-origin
+        // access for games with nested srcdoc frames. A Blob / srcdoc must
+        // NEVER receive allow-same-origin because it inherits the host URL.
+        current.setAttribute('sandbox','allow-scripts allow-modals allow-forms'+(mode==='data'?' allow-same-origin':''));
+        let timer,finished=false;
+        function cleanup(){
+          clearTimeout(timer);
+          window.removeEventListener('message',receive);
+          signal.removeEventListener('abort',cancel);
+          current.removeEventListener('error',fail);
+        }
+        function fail(){if(finished)return;finished=true;cleanup();if(frame===current)disposeFrame();reject(Error('Game start failed'));}
+        function cancel(){if(finished)return;finished=true;cleanup();if(frame===current)disposeFrame();reject(Error('Cancelled'));}
+        function receive(event){
+          if(event.source!==current.contentWindow || event.origin!=='null' || event.data?.type!==marker)return;
+          if(finished)return;
+          finished=true;cleanup();resolve();
+        }
+        window.addEventListener('message',receive);
+        signal.addEventListener('abort',cancel,{once:true});
+        current.addEventListener('error',fail,{once:true});
+        try{
+          if(mode==='data')current.src=asDataURL(source);
+          else if(mode==='blob'){
+            frameUrl=URL.createObjectURL(new Blob([source],{type:'text/html;charset=utf-8'}));
+            current.src=frameUrl;
+          } else current.srcdoc=source;
+          // Do not hide the frame: it needs to be scheduled and execute in
+          // private windows too. An overlay covers it until it acknowledges.
+          stage.append(current);
+          timer=setTimeout(fail,timeout);
+        }catch(error){fail();}
+      });
+    }
     async function start() {
       controller?.abort();
+      disposeFrame();
       controller = new AbortController();
       const signal = controller.signal;
       retry.hidden = true;
+      message.hidden = false;
       status.textContent = 'Загружаем игру…';
       try {
         job = acquire(path,n=>{if(!signal.aborted)status.textContent='Загружаем игру… '+n+'%';});
         const html = await job.promise;
         if (!dialog.hasAttribute('open') || signal.aborted) return;
         status.textContent = 'Запускаем игру…';
-        frame = document.createElement('iframe');
-        frame.className = 'site-game-frame';
-        frame.title = title || 'Игра';
-        // Data-document origin is opaque and separate from the hosting site.
-        // Nested srcdoc frames can still communicate with their game parent.
-        frame.setAttribute('sandbox','allow-scripts allow-same-origin allow-modals allow-forms');
-        frame.allow = 'fullscreen';
-        frame.hidden = true;
-        const marker = 'site-game-bootstrap-v1';
-        const source = '<!doctype html><meta charset="utf-8"><script>'+
-          'addEventListener("message",function receive(e){if(e.source!==parent||!e.data||e.data.type!=="'+marker+'-html"||typeof e.data.html!=="string")return;removeEventListener("message",receive);document.open();document.write(e.data.html);document.close();document.addEventListener("contextmenu",function(e){e.preventDefault();});document.addEventListener("keydown",function(e){if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="s")e.preventDefault();});});'+
-          'parent.postMessage({type:"'+marker+'-ready"},"*");'+'<'+'/script>';
-        let timer;
-        const cleanup = () => {clearTimeout(timer);window.removeEventListener('message',receive);signal.removeEventListener('abort',cleanup);};
-        const receive = event => {
-          if (event.source !== frame?.contentWindow || event.origin !== 'null' || event.data?.type !== marker+'-ready') return;
-          cleanup();
-          if (!dialog.hasAttribute('open') || signal.aborted) return;
-          frame.contentWindow.postMessage({type:marker+'-html',html},'*');
-          message.hidden = true;
-          frame.hidden = false;
-        };
-        window.addEventListener('message',receive);
-        signal.addEventListener('abort',cleanup,{once:true});
-        timer = setTimeout(()=>{cleanup();showError('Не удалось запустить игру. Попробуйте ещё раз.');},20000);
-        frame.src = 'data:text/html;charset=utf-8,'+encodeURIComponent(source);
-        dialog.append(frame);
+        // Most standalone games can use a small Blob URL. Preserve the
+        // data-document compatibility of the previous viewer for nested HTML.
+        const modes=/\bsrcdoc\b/i.test(html)?['data','blob','srcdoc']:['blob','srcdoc','data'];
+        for(let i=0;i<modes.length;i++){
+          try{
+            if(i)status.textContent='Повторяем запуск игры…';
+            await launch(html,modes[i],signal,i?20000:8000);
+            if(!signal.aborted && dialog.hasAttribute('open'))message.hidden=true;
+            return;
+          }catch(error){if(signal.aborted)return;if(i===modes.length-1)throw Error('Game start failed');}
+        }
       } catch(error) {
-        if (!signal.aborted) {if (pending===job)pending=null;showError(error.message.startsWith('Для этой игры')?error.message:'Не удалось загрузить игру. Проверьте подключение и повторите попытку.');}
+        if (!signal.aborted) {
+          if(error.message==='Game start failed')showError('Не удалось запустить игру. Попробуйте ещё раз.');
+          else {if(pending===job)pending=null;showError(error.message.startsWith('Для этой игры')?error.message:'Не удалось загрузить игру. Проверьте подключение и повторите попытку.');}
+        }
       }
     }
     retry.onclick = start;
