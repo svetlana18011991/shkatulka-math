@@ -10,12 +10,48 @@
   const repository = 'svetlana18011991/shkatulka-math';
   const minimumPayload = 8 * 1024 * 1024;
   const maximumFileSize = 100 * 1024 * 1024;
+  const gamePath = /^\/?game-files\/game-free-[a-f0-9-]+\.bin$/i;
+  const chunkablePath = /^\/?(?:editor-files\/editor-(?:paid|free)|game-files\/game-free)-[a-f0-9-]+\.bin$/i;
+  const transientStatuses = new Set([408, 429, 499, 500, 502, 503, 504]);
+
+  // Display confirmed upload stages rather than an estimated percentage.
+  function uploadProgress(enabled) {
+    const doc = window.document;
+    if (!enabled || !doc?.body) return { update() {}, close() {} };
+    const node = doc.createElement('div');
+    node.setAttribute('role', 'status');
+    node.setAttribute('aria-live', 'polite');
+    Object.assign(node.style, {
+      position:'fixed', bottom:'20px', right:'20px', zIndex:'2147483647',
+      maxWidth:'min(440px, calc(100vw - 40px))', padding:'14px 18px',
+      background:'#24334a', color:'#fff', borderRadius:'12px',
+      boxShadow:'0 4px 20px #0004', font:'14px/1.5 system-ui, sans-serif',
+      pointerEvents:'none', overflowWrap:'anywhere',
+    });
+    doc.body.appendChild(node);
+    return { update(message) { node.textContent = message; }, close() { node.remove(); } };
+  }
+
+  function delay(ms, signal) {
+    return new Promise((resolve, reject) => {
+      if (signal?.aborted) return reject(new DOMException('Aborted', 'AbortError'));
+      const abort = () => {
+        clearTimeout(timer);
+        reject(new DOMException('Aborted', 'AbortError'));
+      };
+      const timer = setTimeout(() => {
+        signal?.removeEventListener('abort', abort);
+        resolve();
+      }, ms);
+      signal?.addEventListener('abort', abort, {once:true});
+    });
+  }
   const aliasPattern = /\b(file_\d+)\s*:\s*file\s*\(\s*path\s*:\s*("(?:[^"\\]|\\.)*")\s*\)\s*\{\s*oid\s*\}/g;
   const knownMutation = 'mutation($input:CreateCommitOnBranchInput!){createCommitOnBranch(input:$input){commit{oidcommittedDate}}}';
 
   function getCommitRequest(resource, options) {
     if (String(resource) !== graphql || String(options?.method || 'GET').toUpperCase() !== 'POST' ||
-        typeof options.body !== 'string' || options.body.length < minimumPayload) return null;
+        typeof options.body !== 'string') return null;
     try {
       const payload = JSON.parse(options.body);
       const aliases = [];
@@ -31,13 +67,17 @@
       if (!Array.isArray(additions) || !additions.length || !Array.isArray(deletions) ||
           additions.some(file => typeof file.path !== 'string' || typeof file.contents !== 'string') ||
           deletions.some(file => typeof file.path !== 'string')) return null;
+      // Compressed games can fall below the old 8 MiB request threshold.
+      // Route every game through the safe blob pipeline, regardless of size.
+      const hasGame = additions.some(file => gamePath.test(file.path));
+      if (!hasGame && options.body.length < minimumPayload) return null;
       const paths = new Set(additions.map(file => file.path));
       if (aliases.some(file => !paths.has(file.path)) || typeof input.message?.headline !== 'string') return null;
-      return { input, aliases, additions, deletions };
+      return { input, aliases, additions, deletions, hasGame };
     } catch (_) { return null; }
   }
 
-  async function saveWithSeparateBlobs(request, options) {
+  async function saveWithSeparateBlobs(request, options, progress) {
     const { input, aliases, additions, deletions } = request;
     const prefix = api + '/repos/' + repository;
     const headers = new Headers(options.headers);
@@ -46,24 +86,42 @@
     headers.set('X-GitHub-Api-Version', '2022-11-28');
 
     async function send(url, method, body, operation) {
-      let response;
-      try {
-        response = await nativeFetch(url, {
-          ...options, method, headers:url === graphql ? options.headers : headers,
-          body:body === undefined ? undefined : JSON.stringify(body),
-        });
-      } catch (error) {
-        if (error.name === 'AbortError') throw error;
-        throw new Error(operation + ': соединение с GitHub прервано. Проверьте подключение и повторите сохранение.');
+      // Only retry reads and content-addressed blobs, never branch publication.
+      const retryable = method === 'GET' || url === prefix + '/git/blobs';
+      const attempts = retryable ? 3 : 1;
+      const payload = body === undefined ? undefined : JSON.stringify(body);
+      for (let attempt = 0; attempt < attempts; attempt++) {
+        progress.update(operation + (attempt ? ' — повторная попытка ' + (attempt + 1) + ' из ' + attempts : '…'));
+        let response, failure, wait = 1000 * (2 ** attempt);
+        try {
+          response = await nativeFetch(url, {
+            ...options, method, headers:url === graphql ? options.headers : headers,
+            body:payload,
+          });
+        } catch (error) {
+          if (error.name === 'AbortError' || options.signal?.aborted) throw error;
+          failure = new Error(operation + ': соединение с GitHub прервано.');
+          failure.uncertain = true;
+        }
+        if (response) {
+          let data;
+          try { data = await response.json(); }
+          catch (_) { /* A gateway can return an empty or non-JSON response. */ }
+          if (response.ok && data && !data.errors?.length) return data;
+          const detail = data?.errors?.map(error => error.message).join('; ') || data?.message || ('HTTP ' + response.status);
+          failure = new Error(operation + ': ' + detail);
+          failure.uncertain = transientStatuses.has(response.status);
+          const retryAfter = response.headers.get('Retry-After');
+          if (retryAfter) {
+            const seconds = Number(retryAfter);
+            const ms = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(retryAfter) - Date.now();
+            if (Number.isFinite(ms)) wait = Math.max(wait, ms);
+          }
+        }
+        if (!failure.uncertain || attempt + 1 >= attempts || wait > 15000) throw failure;
+        progress.update(operation + ' — связь прервана, повторяем…');
+        await delay(wait, options.signal);
       }
-      let data;
-      try { data = await response.json(); }
-      catch (_) { throw new Error(operation + ': GitHub вернул неожиданный ответ (HTTP ' + response.status + ').'); }
-      if (!response.ok || data.errors?.length) {
-        const detail = data.errors?.map(error => error.message).join('; ') || data.message || ('HTTP ' + response.status);
-        throw new Error(operation + ': ' + detail);
-      }
-      return data;
     }
 
     // Reject oversize files before creating any Git objects.
@@ -86,15 +144,15 @@
       let contents = file.contents;
       const chunkBytes = 3 * 1024 * 1024;
       const chunkChars = chunkBytes / 3 * 4;
-      if (/^\/?(?:editor-files\/editor-(?:paid|free)|game-files\/game-free)-[a-f0-9-]+\.bin$/i.test(file.path) && contents.length > chunkChars) {
+      if (chunkablePath.test(file.path) && contents.length > chunkChars) {
         const size = Math.floor(contents.length / 4) * 3 - (contents.endsWith('==') ? 2 : contents.endsWith('=') ? 1 : 0);
         const count = Math.ceil(size / chunkBytes);
         for (let i=0; i<count; i++) {
           const partPath = file.path + '.part-' + String(i).padStart(3,'0');
           const part = await send(prefix + '/git/blobs', 'POST', {
             encoding:'base64', content:contents.slice(i*chunkChars,(i+1)*chunkChars),
-          }, 'Загрузка редактора, часть ' + (i+1) + ' из ' + count);
-          if (!part.sha) throw Error('GitHub не подтвердил загрузку части редактора.');
+          }, (gamePath.test(file.path) ? 'Загрузка игры' : 'Загрузка редактора') + ', часть ' + (i+1) + ' из ' + count);
+          if (!part.sha) throw Error('GitHub не подтвердил загрузку части файла.');
           blobs.set(partPath,part.sha);
         }
         contents = btoa('SMCHNK01' + JSON.stringify({size,count}));
@@ -121,12 +179,22 @@
 
     // This small compare-and-swap request refuses ANY concurrent head change.
     // No catalogue or media path changes until every upload has succeeded.
-    const result = await send(graphql, 'POST', {
+    let result;
+    try {
+      result = await send(graphql, 'POST', {
       query:'mutation($input: UpdateRefsInput!) { updateRefs(input: $input) { clientMutationId } }',
       variables:{ input:{ repositoryId:repo.node_id, refUpdates:[{
         name:'refs/heads/main', beforeOid:input.expectedHeadOid, afterOid:created.sha, force:false,
       }] } },
-    }, 'Публикация изменений');
+      }, 'Публикация изменений');
+    } catch (error) {
+      // A lost response does not imply a failed commit. Verify the branch
+      // before reporting failure; never resend a publication automatically.
+      if (!error.uncertain || options.signal?.aborted) throw error;
+      const verified = await send(prefix + '/git/ref/heads/main', 'GET', undefined, 'Проверка результата сохранения');
+      if (verified.object?.sha !== created.sha) throw new Error('Не удалось подтвердить публикацию. Проверьте текущую версию каталога перед повторным сохранением.');
+      result = { data:{ updateRefs:{} } };
+    }
     if (!result.data?.updateRefs) throw new Error('GitHub не подтвердил публикацию изменений.');
     const commit = { oid:created.sha, committedDate:created.committer.date };
     aliases.forEach(({ alias, path }) => { commit[alias] = { oid:blobs.get(path) }; });
@@ -136,12 +204,14 @@
   window.fetch = async function (resource, options) {
     const request = getCommitRequest(resource, options);
     if (!request) return nativeFetch(resource, options);
+    const progress = uploadProgress(request.hasGame);
     let response;
-    try { response = await saveWithSeparateBlobs(request, options); }
+    try { response = await saveWithSeparateBlobs(request, options, progress); }
     catch (error) {
       if (error.name === 'AbortError') throw error;
-      response = { errors:[{ message:error.message || 'Не удалось сохранить видео на GitHub.' }] };
+      response = { errors:[{ message:error.message || 'Не удалось сохранить файлы на GitHub.' }] };
     }
+    finally { progress.close(); }
     return new Response(JSON.stringify(response), { status:200, headers:{ 'Content-Type':'application/json' } });
   };
 })();

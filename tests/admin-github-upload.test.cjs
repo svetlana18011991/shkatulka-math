@@ -68,14 +68,14 @@ function requestOptions(body) {
 function install(fetch) {
   const window = { fetch, URL, Headers, Response, Request, AbortController, atob, btoa };
   const context = {
-    window, URL, Headers, Response, Request, AbortController, atob, btoa,
+    window, URL, Headers, Response, Request, AbortController, DOMException, atob, btoa,
     TextEncoder, TextDecoder, setTimeout, clearTimeout, console,
   };
   vm.runInNewContext(fs.readFileSync(adapterPath, 'utf8'), context, { filename: adapterPath });
   return window.fetch;
 }
 
-function githubMock({ head = EXPECTED, failBlobPath, raceAfterCommit = false, networkFailure = false } = {}) {
+function githubMock({ head = EXPECTED, failBlobPath, raceAfterCommit = false, networkFailure = false, transientBlobFailures = 0, losePublishResponse = false } = {}) {
   const state = { calls: [], blobs: new Map(), head, committed: false, updated: false };
   const additionsByContents = new Map(payload().variables.input.fileChanges.additions.map(entry => [entry.contents, entry.path]));
   const json = (value, status = 200) => new Response(JSON.stringify(value), {
@@ -98,6 +98,10 @@ function githubMock({ head = EXPECTED, failBlobPath, raceAfterCommit = false, ne
     }
     if (method === 'POST' && url.pathname === `${ROOT}/git/blobs`) {
       assert.equal(body.encoding, 'base64');
+      if (transientBlobFailures > 0) {
+        transientBlobFailures--;
+        return json({ message:'Temporary network problem' }, 503);
+      }
       const sourcePath = additionsByContents.get(body.content);
       if (failBlobPath && sourcePath === failBlobPath) {
         if (networkFailure) throw new TypeError('Failed to fetch');
@@ -130,6 +134,7 @@ function githubMock({ head = EXPECTED, failBlobPath, raceAfterCommit = false, ne
       if (update.beforeOid !== state.head) return json({ errors: [{ message: 'Reference changed: beforeOid does not match' }] });
       state.head = update.afterOid;
       state.updated = true;
+      if (losePublishResponse) throw new TypeError('Failed to fetch');
       return json({ data: { updateRefs: { clientMutationId: null } } });
     }
     throw new Error(`Unexpected GitHub call: ${method} ${url.pathname}`);
@@ -270,4 +275,67 @@ test('SEO sync plus large-media adapter publish catalog, assets and generated di
   assert.equal(entries.get('products.json'),gitBlobSha(productBytes));
   assert.equal(entries.get('videos/review.mp4'),gitBlobSha(videoBytes));
   for (const [file,content] of Object.entries(expected)) assert.equal(entries.get(file),gitBlobSha(Buffer.from(content)));
+});
+
+const gamePath = 'game-files/game-free-12345678-1234-1234-1234-123456789abc.bin';
+function gameRequest(bytes) {
+  const request = payload();
+  request.query = `mutation($input: CreateCommitOnBranchInput!) {
+    createCommitOnBranch(input: $input) {
+      commit { oid committedDate file_0: file(path: "${gamePath}") { oid } }
+    }
+  }`;
+  request.variables.input.fileChanges = {
+    additions:[{path:gamePath,contents:bytes.toString('base64')}], deletions:[],
+  };
+  return requestOptions(request);
+}
+
+for (const size of [1, 3, 5, 6.85]) {
+  test(`game ${size} MiB always uses blob pipeline and preserves all bytes`, async () => {
+    const bytes = Buffer.alloc(Math.floor(size * 1024 * 1024));
+    for (let i=0; i<bytes.length; i++) bytes[i] = i % 251;
+    const mock = githubMock();
+    const options = gameRequest(bytes);
+    if (size <= 5) assert.ok(options.body.length < 8 * 1024 * 1024);
+    const result = await (await install(mock.fetch)(API+'/graphql', options)).json();
+    assert.equal(result.errors, undefined);
+    assert.ok(mock.state.updated);
+    const tree = mock.state.calls.find(call => call.url.pathname === ROOT+'/git/trees').body.tree;
+    const entries = new Map(tree.map(entry => [entry.path,entry.sha]));
+    const root = mock.state.blobs.get(entries.get(gamePath));
+    if (size <= 3) {
+      assert.deepEqual(root,bytes);
+      assert.equal(entries.size,1);
+    } else {
+      assert.equal(root.subarray(0,8).toString(),'SMCHNK01');
+      const manifest = JSON.parse(root.subarray(8));
+      assert.equal(manifest.size,bytes.length);
+      assert.equal(manifest.count,Math.ceil(bytes.length/(3*1024*1024)));
+      const parts = Array.from({length:manifest.count},(_,i) =>
+        mock.state.blobs.get(entries.get(gamePath+'.part-'+String(i).padStart(3,'0'))));
+      assert.deepEqual(Buffer.concat(parts),bytes);
+      assert.ok(parts.every(part=>part.length<=3*1024*1024));
+    }
+    assert.equal(result.data.createCommitOnBranch.commit.file_0.oid,entries.get(gamePath));
+    assert.equal(mock.state.calls.filter(call=>call.url.pathname==='/graphql').length,1);
+    assert.match(mock.state.calls.at(-1).body.query,/updateRefs/);
+  });
+}
+
+test('a transient blob failure is retried and game publication is atomic', async () => {
+  const mock = githubMock({transientBlobFailures:1});
+  const result = await(await install(mock.fetch)(API+'/graphql',gameRequest(Buffer.alloc(1024)))).json();
+  assert.equal(result.errors,undefined);
+  assert.equal(mock.state.calls.filter(call=>call.url.pathname===ROOT+'/git/blobs').length,2);
+  assert.equal(mock.state.updated,true);
+});
+
+test('a lost branch publication response is verified, not sent again', async () => {
+  const mock = githubMock({losePublishResponse:true});
+  const result = await(await install(mock.fetch)(API+'/graphql',gameRequest(Buffer.alloc(1024)))).json();
+  assert.equal(result.errors,undefined);
+  assert.equal(mock.state.head,NEW_COMMIT);
+  assert.equal(mock.state.calls.filter(call=>call.url.pathname==='/graphql').length,1);
+  assert.equal(mock.state.calls.at(-1).url.pathname, ROOT+'/git/ref/heads/main');
 });
